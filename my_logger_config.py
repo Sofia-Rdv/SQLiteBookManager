@@ -15,8 +15,8 @@ def setup_logging(
      Пытается загрузить конфигурацию из YAML-файла, указанного в default_path или через переменную окружения env_key.
      При возникновении ошибки загрузки или если файл не найден,
      используется базовая конфигурация логирования (вывод в stderr, уровень DEBUG).
-     :param: default_path: YamlPathType: Путь к файлу конфигурации YAML по умолчанию.
-     :param: env_key: str: Ключ переменной окружения, которая может переопределить default_path.
+     :param default_path: YamlPathType: Путь к файлу конфигурации YAML по умолчанию.
+     :param env_key: str: Ключ переменной окружения, которая может переопределить default_path.
      :return: None: Конфигурация логирования применяется глобально.
     """
     path: YamlPathType = os.getenv(env_key, default_path)  # 1. Определяем путь к конфигурации
