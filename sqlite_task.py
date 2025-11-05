@@ -19,22 +19,63 @@ DATABASE_NAME = 'library.db'
 QueryParams = tuple[Any, ...]
 
 
-def create_connection() -> sqlite3.Connection | None:
+def create_connection(db_path: str) -> sqlite3.Connection | None:
     """
     Создает и возвращает подключение к базе данных SQLite.
+    :param db_path: str: Путь к базе данных.
     :return: sqlite3.Connection | None: Объект подключения к базе данных, если подключение успешно, иначе None.
     """
     conn: sqlite3.Connection | None = None
     try:
-        conn = sqlite3.connect(DATABASE_NAME)
-        logger.info(f'Успешное подключение к базе данных: {DATABASE_NAME}')
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        logger.info(f'Успешное подключение к базе данных: {db_path}')
     except sqlite3.Error as e:
-        logger.error(f'Ошибка при подключении к базе данных "{DATABASE_NAME}": {e}', exc_info=True)
+        logger.error(f'Ошибка при подключении к базе данных "{db_path}": {e}', exc_info=True)
     return conn
 
 
+def initialize_database(db_path: str) -> None:
+    """
+    Инициализирует базу данных и создает таблицу books.
+    :param db_path: str: Путь к базе данных.
+    :return:
+    """
+    conn: sqlite3.Connection | None = None
+    try:
+        if not conn:
+            logger.critical(f'Не удалось установить соединение с базой данных {db_path} для инициализации.')
+            # Завершаем работу программы, так как нет соединения с базой данных
+            exit(1)
+
+        # SQL-запрос для создания таблицы
+        create_table_books = '''
+        CREATE TABLE IF NOT EXISTS books (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            author TEXT NOT NULL,
+            year INTEGER
+        );
+        '''
+        # Выполнение SQL-запроса
+        conn.execute()
+        cursor.execute(create_table_books)
+        conn.commit()
+
+
+    except sqlite3.Error as e:
+        logger.critical(f'Ошибка при инициализации базы данных {db_path}: {e}', exc_info=True)
+        if conn:
+            conn.rollback()
+        exit(1)
+    finally:
+        if conn:
+            conn.close()
+
+
 def execute_query(
-        conn: sqlite3.Connection, query: str,
+        conn: sqlite3.Connection,
+        query: str,
         params: QueryParams = (),
         is_select: bool = False) -> sqlite3.Cursor | None:
     """
@@ -75,15 +116,20 @@ def execute_query(
 # 3. Реализуйте функции для выполнения следующих операций:
 # Добавление новой книги:
 # Функция должна принимать название книги, автора и год издания и добавлять новую запись в таблицу books.
-def add_book(title: str, author: str, year: int | None = None) -> int | None:
+def add_book(
+        db_path: str,
+        title: str,
+        author: str,
+        year: int | None = None) -> int | None:
     """
     Добавляет новую книгу в таблицу books.
+    :param db_path: str: Путь к базе данных.
     :param title: str: Название книги.
     :param author: str: Автор книги.
     :param year: int | None: Год издания книги (опционально).
     :return: int | None: ID только что добавленной книги, если успешно, иначе None.
     """
-    conn = create_connection()
+    conn = create_connection(db_path)
     if not conn:
         logger.error('Не удалось добавить книгу: нет подключения к базе данных.')
         return None
@@ -109,12 +155,13 @@ def add_book(title: str, author: str, year: int | None = None) -> int | None:
 
 # Получение всех книг:
 # Функция должна возвращать список всех книг, хранящихся в базе данных.
-def get_all_books() -> None | list[tuple[int, str, str, int]]:
+def get_all_books(db_path: str) -> None | list[tuple[int, str, str, int]]:
     """
     Возвращает список всех книг из таблицы books.
+    :param db_path: str: Путь к базе данных.
     :return: list[tuple[int, str, str, int]] | None: Список всех книг из таблицы, или None.
     """
-    conn = create_connection()
+    conn = create_connection(db_path)
     if not conn:
         logger.error('Не удалось получить книги: нет подключения к базе данных.')
         return None
@@ -139,16 +186,22 @@ def get_all_books() -> None | list[tuple[int, str, str, int]]:
 # Обновление информации о книге:
 # Функция должна принимать идентификатор книги и новые данные (название, автора, год издания)
 # и обновлять соответствующую запись в таблице.
-def update_book(book_id: int, title: str | None = None, author: str | None = None, year: int | None = None) -> bool:
+def update_book(
+        db_path: str,
+        book_id: int,
+        title: str | None = None,
+        author: str | None = None,
+        year: int | None = None) -> bool:
     """
     Обновляет информацию о книге по ее ID.
+    :param db_path: str: Путь к базе данных.
     :param book_id: int: Идентификатор книги.
     :param title: str | None: Новое название книги (опционально).
     :param author: str | None: Новый автор книги (опционально).
     :param year: int | None: Новый год издания книги (опционально).
     :return: bool: True - если книга успешно обновлена, False - если произошла ошибка или книга не найдена.
     """
-    conn = create_connection()
+    conn = create_connection(db_path)
     if not conn:
         logger.error('Не удалось обновить информацию о книге: нет подключения к базе данных.')
         return False
@@ -193,13 +246,14 @@ def update_book(book_id: int, title: str | None = None, author: str | None = Non
 
 
 # 5. Реализуйте функцию для удаления книги по ее идентификатору и добавьте соответствующий тест в основной код.
-def delete_book(book_id: int) -> bool:
+def delete_book(db_path: str, book_id: int) -> bool:
     """
     Удаляет книгу из таблицы book по ID.
+    :param db_path: str: Путь к базе данных.
     :param book_id: int: Идентификатор книги.
     :return: bool: True - если книга успешно удалена, False - если произошла ошибка или книга не найдена.
     """
-    conn = create_connection()
+    conn = create_connection(db_path)
     if not conn:
         logger.error('Не удалось удалить книгу: нет подключения к базе данных.')
         return False
@@ -228,21 +282,16 @@ def delete_book(book_id: int) -> bool:
 # 4. Напишите тестовый код, который демонстрирует работу всех функций.
 def main():
     """Основная функция программы"""
-    conn = create_connection()
+    logger.info('Программа "sqlite_task" запущена.')
 
-    # 2. Создайте таблицу books
-    # SQL-запрос для создания таблицы
-    create_table_books = '''
-    CREATE TABLE IF NOT EXISTS books (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT NOT NULL,
-        author TEXT NOT NULL,
-        year INTEGER
-    )
-    '''
-    # Выполнение SQL-запроса
-    # cursor.execute(create_table_books)
-    # conn.commit()
+    # 2. Создаем таблицу books и подключение к БД
+    conn = create_connection()
+    if not conn:
+        logger.critical('Не удалось подключиться к базе данных и создать таблицу.'
+                        ' Тестирование программы невозможно.', exc_info=True)
+
+
+
 
 
 if __name__ == '__main__':
