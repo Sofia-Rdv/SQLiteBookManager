@@ -25,91 +25,69 @@ def create_connection(db_path: str) -> sqlite3.Connection | None:
     :param db_path: str: Путь к базе данных.
     :return: sqlite3.Connection | None: Объект подключения к базе данных, если подключение успешно, иначе None.
     """
-    conn: sqlite3.Connection | None = None
     try:
         conn = sqlite3.connect(db_path)
         conn.row_factory = sqlite3.Row
         logger.info(f'Успешное подключение к базе данных: {db_path}')
+        return conn
     except sqlite3.Error as e:
         logger.error(f'Ошибка при подключении к базе данных "{db_path}": {e}', exc_info=True)
-    return conn
+        return None
 
 
 def initialize_database(db_path: str) -> None:
     """
     Инициализирует базу данных и создает таблицу books.
     :param db_path: str: Путь к базе данных.
-    :return:
     """
-    conn: sqlite3.Connection | None = None
     try:
-        if not conn:
-            logger.critical(f'Не удалось установить соединение с базой данных {db_path} для инициализации.')
-            # Завершаем работу программы, так как нет соединения с базой данных
-            exit(1)
-
-        # SQL-запрос для создания таблицы
-        create_table_books = '''
-        CREATE TABLE IF NOT EXISTS books (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            author TEXT NOT NULL,
-            year INTEGER
-        );
-        '''
-        # Выполнение SQL-запроса
-        conn.execute()
-        cursor.execute(create_table_books)
-        conn.commit()
-
-
+        with create_connection(db_path) as conn:
+            if conn:
+                # SQL-запрос для создания таблицы
+                create_table_books = '''
+                CREATE TABLE IF NOT EXISTS books (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    author TEXT NOT NULL,
+                    year INTEGER
+                );
+                '''
+                # Выполнение SQL-запроса
+                conn.execute(create_table_books)
+                # commit() - Вызывается автоматически with
+                logger.info(f'Таблица "books" проверена/создана в {db_path}.')
+            else:
+                logger.critical(f'Не удалось установить соединение с базой данных {db_path} для инициализации.')
+                # Завершаем работу программы, так как нет соединения с базой данных
+                exit(1)
+        # Соединение будет автоматически закрыто при выходе из блока with
     except sqlite3.Error as e:
         logger.critical(f'Ошибка при инициализации базы данных {db_path}: {e}', exc_info=True)
-        if conn:
-            conn.rollback()
+        # rollback() вызывается автоматически with при ошибке
+        # close() вызывается автоматически with в любом случае
         exit(1)
-    finally:
-        if conn:
-            conn.close()
 
 
 def execute_query(
         conn: sqlite3.Connection,
         query: str,
-        params: QueryParams = (),
-        is_select: bool = False) -> sqlite3.Cursor | None:
+        params: QueryParams = ()) -> sqlite3.Cursor | None:
     """
     Выполняет SQL-запрос
     :param conn: sqlite3.Connection: Объект подключения к базе данных SQLite.
     :param query: str: Строка SQL-запроса.
     :param params: QueryParams: Кортеж параметров для безопасной подстановке в запрос.
-    :param is_select: bool: Флаг указывающий является ли запрос SELECT-запросом.
-                            Если True, commit не будет выполнен, а rollback не будет применен при ошибке.
-                            По умолчанию False.
     :return: sqlite3.Cursor | None: Объект курсора после выполнения запроса, если запрос успешен.
                                     Возвращает None в случае ошибки выполнения запроса или отсутствия соединения.
     """
-    cursor: sqlite3.Cursor | None = None
     try:
         cursor = conn.cursor()
         logger.debug(f'Выполнение запроса: {query} с параметрами: {params}.')
         cursor.execute(query, params)
-        # Для SELECT запросов commit не нужен
-        if not is_select:
-            conn.commit()
-            logger.info('Запрос успешно выполнен и сохранен.')
-        else:
-            logger.debug('SELECT запрос выполнен.')
+        logger.debug('SQL запрос выполнен.')
         return cursor
     except sqlite3.Error as e:
         logger.error(f'Ошибка при выполнении запроса: {query}  с параметрами: {params}: {e}', exc_info=True)
-        # Откатить транзакцию при ошибке в INSERT/UPDATE/DELETE
-        if not is_select:
-            try:
-                conn.rollback()
-                logger.warning('Транзакция отменена (rollback) из-за ошибки.')
-            except sqlite3.Error as rollback_error:
-                logger.error(f'Ошибка при выполнении rollback: {rollback_error}', exc_info=True)
         return None
 
 
@@ -161,25 +139,27 @@ def get_all_books(db_path: str) -> None | list[tuple[int, str, str, int]]:
     :param db_path: str: Путь к базе данных.
     :return: list[tuple[int, str, str, int]] | None: Список всех книг из таблицы, или None.
     """
-    conn = create_connection(db_path)
-    if not conn:
-        logger.error('Не удалось получить книги: нет подключения к базе данных.')
-        return None
 
-    with conn:
-        books: list[tuple[int, str, str, int]] | None = None
-        cursor = execute_query(conn, "SELECT id, title, author, year FROM books", is_select=True)
-        if cursor:
-            books = cursor.fetchall()
-            num_books = len(books)
-            if num_books == 0:
-                logger.info(f'На данный момент в таблице 0 книг.')
+    books: list[tuple[int, str, str, int]] | None = None
+    try:
+        with create_connection(db_path) as conn:
+            if conn:
+                sql_query = "SELECT id, title, author, year FROM books"
+                cursor = execute_query(conn, sql_query)
+                if cursor:
+                    books = cursor.fetchall()
+                    num_books = len(books)
+                    if num_books == 0:
+                        logger.info(f'На данный момент в таблице 0 книг.')
+                    else:
+                        logger.info(f'Получено {num_books} книг из базы данных.')
+                    logger.debug('Соединение с базой данных закрыто после получения всех книг.')
+                else:
+                    logger.warning('Не удалось выполнить запрос на получение всех книг.')
             else:
-                logger.info(f'Получено {num_books} книг из базы данных.')
-        else:
-            logger.warning('Не удалось выполнить запрос на получение всех книг.')
-
-    logger.debug('Соединение с базой данных закрыто после получения всех книг.')
+                logger.error('Не удалось получить книги: нет подключения к базе данных.')
+    except sqlite3.Error as e:
+        logger.error(f'Ошибка при получении списка книг: {e}.')
     return books
 
 
