@@ -44,7 +44,7 @@ def initialize_database(db_path: str) -> None:
         with create_connection(db_path) as conn:
             if conn:
                 # SQL-запрос для создания таблицы
-                create_table_books = '''
+                create_table_books: str = '''
                 CREATE TABLE IF NOT EXISTS books (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     title TEXT NOT NULL,
@@ -107,28 +107,30 @@ def add_book(
     :param year: int | None: Год издания книги (опционально).
     :return: int | None: ID только что добавленной книги, если успешно, иначе None.
     """
-
     new_book_id: int | None = None
+    sql_query: str = '''INSERT INTO books (title, author, year) VALUES (?, ?, ?)'''
     try:
         with create_connection(db_path) as conn:
-            if conn:
-                sql_query = '''
-                    INSERT INTO books (title, author, year)
-                    VALUES (?, ?, ?)
-                    '''
-                cursor = execute_query(conn, sql_query, (title, author, year))
-                if cursor:
-                    # Получаем ID добавленной записи
-                    new_book_id = cursor.lastrowid
-                    logger.info(
-                        f'Книга "{title}" (автор : {author}, год издания : {year}) успешно добавлена с ID: {new_book_id}.')
-                    logger.debug(f'Соединение с базой данных закрыто после добавления книги "{title}".')
-                else:
-                    logger.error(f'Не удалось выполнить запрос на добавление книги "{title}" (автор : {author}).')
-            else:
+            # Проверка соединения
+            if conn is None:
                 logger.error('Не удалось добавить книгу: нет подключения к базе данных.')
+                return None
+
+            cursor = execute_query(conn, sql_query, (title, author, year))
+            # Проверка курсора
+            if cursor is None:
+                logger.error(f'Не удалось выполнить запрос на добавление книги "{title}" (автор : {author}).')
+                return None
+
+            # Основная логика в случае успешного соединения и курсора
+            # получаем ID добавленной записи
+            new_book_id = cursor.lastrowid
+            logger.info(
+                f'Книга "{title}" (автор : {author}, год издания : {year}) успешно добавлена с ID: {new_book_id}.')
+
     except sqlite3.Error as e:
         logger.error(f'Ошибка при добавлении книги в таблицу: {e}.', exc_info=True)
+        return None
 
     return new_book_id
 
@@ -141,27 +143,33 @@ def get_all_books(db_path: str) -> None | list[tuple[int, str, str, int]]:
     :param db_path: str: Путь к базе данных.
     :return: list[tuple[int, str, str, int]] | None: Список всех книг из таблицы, или None.
     """
-
     books: list[tuple[int, str, str, int]] | None = None
+    sql_query: str = "SELECT id, title, author, year FROM books"
     try:
         with create_connection(db_path) as conn:
-            if conn:
-                sql_query = "SELECT id, title, author, year FROM books"
-                cursor = execute_query(conn, sql_query)
-                if cursor:
-                    books = cursor.fetchall()
-                    num_books = len(books)
-                    if num_books == 0:
-                        logger.info(f'На данный момент в таблице 0 книг.')
-                    else:
-                        logger.info(f'Получено {num_books} книг из базы данных.')
-                    logger.debug('Соединение с базой данных закрыто после получения всех книг.')
-                else:
-                    logger.warning('Не удалось выполнить запрос на получение всех книг.')
-            else:
+            # Проверка соединения
+            if conn is None:
                 logger.error('Не удалось получить книги: нет подключения к базе данных.')
+                return None
+
+            cursor = execute_query(conn, sql_query)
+            # Проверка курсора
+            if cursor is None:
+                logger.warning('Не удалось выполнить запрос на получение всех книг.')
+                return None
+
+            # Основная логика в случае успешного соединения и курсора
+            books = cursor.fetchall()
+            num_books = len(books)
+            if num_books == 0:
+                logger.info(f'На данный момент в таблице 0 книг.')
+            else:
+                logger.info(f'Получено {num_books} книг из базы данных.')
+
     except sqlite3.Error as e:
         logger.error(f'Ошибка при получении списка книг: {e}.', exc_info=True)
+        return None
+
     return books
 
 
@@ -235,29 +243,29 @@ def delete_book(db_path: str, book_id: int) -> bool:
     :param book_id: int: Идентификатор книги.
     :return: bool: True - если книга успешно удалена, False - если произошла ошибка или книга не найдена.
     """
-    conn = create_connection(db_path)
-    if not conn:
-        logger.error('Не удалось удалить книгу: нет подключения к базе данных.')
-        return False
-
+    deleted_successfully: bool = False
     sql_query: str = "DELETE FROM books WHERE id = ?"
-
-    with conn:
-        cursor = execute_query(conn, sql_query, (book_id, ))
-        deleted_successfully: bool = False
-        if cursor:
-            # Проверяем, была ли удалена книга
-            if cursor.rowcount > 0:
-                logger.info(f'Книга с ID {book_id} успешно удалена.')
-                deleted_successfully = True
+    try:
+        with create_connection(db_path) as conn:
+            if conn:
+                cursor = execute_query(conn, sql_query, (book_id, ))
+                if cursor:
+                    # Проверяем, была ли удалена книга
+                    if cursor.rowcount > 0:
+                        logger.info(f'Книга с ID {book_id} успешно удалена.')
+                        deleted_successfully = True
+                        logger.debug('Соединение с базой данных закрыто после удаления книги.')
+                    else:
+                        # Если книга не найдена, это не ошибка выполнения запроса,
+                        # но сама попытка не удалась, поэтому deleted_successfully остается False
+                        logger.warning(f'Попытка удаления книги с ID {book_id} не удалась. Книга не найдена.')
+                else:
+                    logger.error(f'Не удалось выполнить запрос на удаление книги с ID {book_id}.')
             else:
-                # Если книга не найдена, это не ошибка выполнения запроса,
-                # но сама попытка не удалась, поэтому deleted_successfully остается False
-                logger.warning(f'Попытка удаления книги с ID {book_id} не удалась. Книга не найдена.')
-        else:
-            logger.error(f'Не удалось выполнить запрос на удаление книги с ID {book_id}.')
+                logger.error('Не удалось удалить книгу: нет подключения к базе данных.')
+    except sqlite3.Error as e:
+        logger.error(f'Ошибка при удалении книги с ID {book_id}: {e}.')
 
-    logger.debug('Соединение с базой данных закрыто после удаления книги.')
     return deleted_successfully
 
 
