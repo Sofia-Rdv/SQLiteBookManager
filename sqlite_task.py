@@ -288,13 +288,41 @@ def main():
     logger.info('Программа "sqlite_task" запущена.')
 
     # 2. Создаем таблицу books и подключение к БД
-    conn = create_connection()
-    if not conn:
-        logger.critical('Не удалось подключиться к базе данных и создать таблицу.'
-                        ' Тестирование программы невозможно.', exc_info=True)
+    initialize_database(DATABASE_NAME)
+    while True:
+        print('\nВыберите действие:')
+        print('1 - Добавить книгу')
+        print('2 - Получить список всех книг')
+        print('3 - Обновить информацию о книге')
+        print('4 - Удалить книгу по ID')
+        print('0 - Выход из программы.')
+
+        choice = input('Введите номер действия: ')
+        if choice == '0':
+            print('Вы выбрали выход из программы.')
+            logger.info(" Программа 'sqlite_task' завершена по желанию пользователя.")
+            break
+
+        # Добавление новой книги
+        elif choice == '1':
+            print('Вы выбрали добавить книгу.')
+            # Запрос названия, автора и года книги
+            title = input('Введите название книги: ')
 
 
+            add_book(DATABASE_NAME, 'Мастер и Маргарита', 'Михаил Булгаков', 1967)
 
+    # Получение всех книг
+    #get_all_books(DATABASE_NAME)
+
+    # Обновление информации о книге
+    #update_book(DATABASE_NAME, 1, author='М.А. Булгаков')
+    books = get_all_books(DATABASE_NAME)
+    for book in books:
+        print(f'Книга с ID {book['id']}: {book['title']} {book['author']} {book['year']}')
+
+    # # Удаление книги
+    # delete_book(DATABASE_NAME, 1)
 
 
 if __name__ == '__main__':
