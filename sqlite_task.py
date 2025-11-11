@@ -183,13 +183,10 @@ def update_book(
     :param year: int | None: Новый год издания книги (опционально).
     :return: bool: True - если книга успешно обновлена, False - если произошла ошибка или книга не найдена.
     """
-    conn = create_connection(db_path)
-    if not conn:
-        logger.error('Не удалось обновить информацию о книге: нет подключения к базе данных.')
-        return False
 
     updates: list[str] = []
     params: list[str | int] = []
+    updated_successfully: bool = False
 
     if title is not None:
         updates.append('title = ?')
@@ -203,27 +200,30 @@ def update_book(
 
     if not updates:
         logger.warning(f'Попытка обновления книги с ID {book_id} не удалась. Не переданы новые данные.')
-        # Закрываем соединение с БД вручную, так как не находится в блоке with
-        conn.close()
-        logger.debug('Соединение с базой данных закрыто после попытки обновления информации о книге без данных.')
+        return False
 
     sql_query: str = f"UPDATE books SET {', '.join(updates)} WHERE id = ?"
     params.append(book_id)
 
-    with conn:
-        cursor = execute_query(conn, sql_query, tuple(params))
-        updated_successfully: bool = False
-        if cursor:
-            # Проверяем, сколько строк было затронуто обновлением
-            if cursor.rowcount > 0:
-                logger.info(f'Информация о книге с ID {book_id} успешно обновлена.')
-                updated_successfully = True
+    try:
+        with create_connection(db_path) as conn:
+            if conn:
+                cursor = execute_query(conn, sql_query, tuple(params))
+                if cursor:
+                    # Проверяем, сколько строк было затронуто обновлением
+                    if cursor.rowcount > 0:
+                        logger.info(f'Информация о книге с ID {book_id} успешно обновлена.')
+                        updated_successfully = True
+                        logger.debug('Соединение с базой данных закрыто после обновления информации о книге.')
+                    else:
+                        logger.warning(f'Попытка обновления книги с ID {book_id} не удалась. Книга не найдена.')
+                else:
+                    logger.error(f'Не удалось выполнить запрос на обновление информации о книге с ID {book_id}.')
             else:
-                logger.warning(f'Попытка обновления книги с ID {book_id} не удалась. Книга не найдена.')
-        else:
-            logger.error(f'Не удалось выполнить запрос на обновление информации о книге с ID {book_id}.')
+                logger.error('Не удалось обновить информацию о книге: нет подключения к базе данных.')
+    except sqlite3.Error as e:
+        logger.error(f'Ошибка при обновлении информации о книге с ID {book_id}: {e}', exc_info=True)
 
-    logger.debug('Соединение с базой данных закрыто после обновления информации о книге.')
     return updated_successfully
 
 
