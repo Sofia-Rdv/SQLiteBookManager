@@ -215,22 +215,28 @@ def update_book(
 
     try:
         with create_connection(db_path) as conn:
-            if conn:
-                cursor = execute_query(conn, sql_query, tuple(params))
-                if cursor:
-                    # Проверяем, сколько строк было затронуто обновлением
-                    if cursor.rowcount > 0:
-                        logger.info(f'Информация о книге с ID {book_id} успешно обновлена.')
-                        updated_successfully = True
-                        logger.debug('Соединение с базой данных закрыто после обновления информации о книге.')
-                    else:
-                        logger.warning(f'Попытка обновления книги с ID {book_id} не удалась. Книга не найдена.')
-                else:
-                    logger.error(f'Не удалось выполнить запрос на обновление информации о книге с ID {book_id}.')
-            else:
+            # Проверка соединения
+            if conn is None:
                 logger.error('Не удалось обновить информацию о книге: нет подключения к базе данных.')
+                return False
+
+            cursor = execute_query(conn, sql_query, tuple(params))
+            # Проверка курсора
+            if cursor is None:
+                logger.error(f'Не удалось выполнить запрос на обновление информации о книге с ID {book_id}.')
+                return False
+
+            # Основная логика в случае успешного соединения и курсора
+            # Проверяем, сколько строк было затронуто обновлением
+            if cursor.rowcount > 0:
+                logger.info(f'Информация о книге с ID {book_id} успешно обновлена.')
+                updated_successfully = True
+            else:
+                logger.warning(f'Попытка обновления книги с ID {book_id} не удалась. Книга не найдена.')
+
     except sqlite3.Error as e:
         logger.error(f'Ошибка при обновлении информации о книге с ID {book_id}: {e}', exc_info=True)
+        return False
 
     return updated_successfully
 
