@@ -107,27 +107,29 @@ def add_book(
     :param year: int | None: Год издания книги (опционально).
     :return: int | None: ID только что добавленной книги, если успешно, иначе None.
     """
-    conn = create_connection(db_path)
-    if not conn:
-        logger.error('Не удалось добавить книгу: нет подключения к базе данных.')
-        return None
 
-    sql_query = '''
-    INSERT INTO books (title, author, year)
-    VALUES (?, ?, ?)
-    '''
+    new_book_id: int | None = None
+    try:
+        with create_connection(db_path) as conn:
+            if conn:
+                sql_query = '''
+                    INSERT INTO books (title, author, year)
+                    VALUES (?, ?, ?)
+                    '''
+                cursor = execute_query(conn, sql_query, (title, author, year))
+                if cursor:
+                    # Получаем ID добавленной записи
+                    new_book_id = cursor.lastrowid
+                    logger.info(
+                        f'Книга "{title}" (автор : {author}, год издания : {year}) успешно добавлена с ID: {new_book_id}.')
+                    logger.debug(f'Соединение с базой данных закрыто после добавления книги "{title}".')
+                else:
+                    logger.error(f'Не удалось выполнить запрос на добавление книги "{title}" (автор : {author}).')
+            else:
+                logger.error('Не удалось добавить книгу: нет подключения к базе данных.')
+    except sqlite3.Error as e:
+        logger.error(f'Ошибка при добавлении книги в таблицу: {e}.', exc_info=True)
 
-    with conn:
-        cursor = execute_query(conn, sql_query, (title, author, year))
-        new_book_id: int | None = None
-        if cursor:
-            # Получаем ID добавленной записи
-            new_book_id = cursor.lastrowid
-            logger.info(f'Книга "{title}" (автор : {author}, год издания : {year}) успешно добавлена с ID: {new_book_id}.')
-        else:
-            logger.error(f'Не удалось выполнить запрос на добавление книги "{title}" (автор : {author}).')
-
-    logger.debug(f'Соединение к базе данных закрыто после добавления книги "{title}".')
     return new_book_id
 
 
@@ -159,7 +161,7 @@ def get_all_books(db_path: str) -> None | list[tuple[int, str, str, int]]:
             else:
                 logger.error('Не удалось получить книги: нет подключения к базе данных.')
     except sqlite3.Error as e:
-        logger.error(f'Ошибка при получении списка книг: {e}.')
+        logger.error(f'Ошибка при получении списка книг: {e}.', exc_info=True)
     return books
 
 
