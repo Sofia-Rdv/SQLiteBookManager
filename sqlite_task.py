@@ -2,6 +2,7 @@ import sqlite3
 import logging
 import sys
 from typing import Any
+from dataclasses import dataclass
 
 # Импортируем функцию настройки логирования из файла с конфигурацией
 from my_logger_config import setup_logging
@@ -17,6 +18,26 @@ DATABASE_NAME = 'library.db'
 
 # Псевдоним типа для параметров запроса
 QueryParams = tuple[Any, ...]
+
+
+@dataclass
+class Year:
+    """
+    Класс представляющий год издания книги.
+    Первая в мире печатная книга была издана в Китае 11 мая 868 года ('Алмазная сутра').
+    """
+    value: int
+
+    def __post_init__(self) -> None:
+        """
+        Проверяет указанное пользователем значение на допустимый диапазон и тип.
+        :raise ValueError: Год издания должен быть целым числом.
+        :raise ValueError: Год издания должен быть в диапазоне от 868 до 2025.
+        """
+        if not isinstance(self.value, int):
+            raise ValueError(f'Год издания должен быть целым числом. Получено: {self.value}.')
+        if not 868 <= self.value <= 2025:
+            raise ValueError(f'Год издания должен быть в диапазоне от 868 до 2025. Получено: {self.value}.')
 
 
 def create_connection(db_path: str) -> sqlite3.Connection | None:
@@ -308,6 +329,7 @@ def main():
             print('Вы выбрали добавить книгу.')
             # Запрос названия, автора и года книги
             title = input('Введите название книги: ')
+            author = input('Введите автора книги: ')
 
 
             add_book(DATABASE_NAME, 'Мастер и Маргарита', 'Михаил Булгаков', 1967)
