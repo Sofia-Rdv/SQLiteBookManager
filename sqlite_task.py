@@ -3,6 +3,7 @@ import logging
 import sys
 from typing import Any
 from dataclasses import dataclass
+from datetime import datetime
 
 # Импортируем функцию настройки логирования из файла с конфигурацией
 from my_logger_config import setup_logging
@@ -34,10 +35,14 @@ class Year:
         :raise ValueError: Год издания должен быть целым числом.
         :raise ValueError: Год издания должен быть в диапазоне от 868 до 2025.
         """
+        min_year = 868
+        max_year = datetime.now().year
+
         if not isinstance(self.value, int):
-            raise ValueError(f'Год издания должен быть целым числом. Получено: {self.value}.')
-        if not 868 <= self.value <= 2025:
-            raise ValueError(f'Год издания должен быть в диапазоне от 868 до 2025. Получено: {self.value}.')
+            raise ValueError(f'Год издания должен быть целым числом. Получено: {type(self.value).__name__}.')
+
+        if not min_year <= self.value <= max_year:
+            raise ValueError(f'Год издания должен быть в диапазоне от {min_year} до {max_year}. Получено: {self.value}.')
 
 
 def create_connection(db_path: str) -> sqlite3.Connection | None:
