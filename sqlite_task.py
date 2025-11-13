@@ -4,6 +4,7 @@ import sys
 from typing import Any
 from dataclasses import dataclass
 from datetime import datetime
+import re # для проверки автора
 
 # Импортируем функцию настройки логирования из файла с конфигурацией
 from my_logger_config import setup_logging
@@ -308,6 +309,33 @@ def delete_book(db_path: str, book_id: int) -> bool:
     return deleted_successfully
 
 
+# Вспомогательная функция для получения валидированного года издания книги от пользователя
+def get_year_input(prompt: str) -> Year | None | bool:
+    """
+    Запрашивает у пользователя год издания книги, используя класс Year для валидации.
+    Поле года издания может быть пустым.
+    :param prompt: Сообщение для пользователя.
+    :return: Year | None: Валидированный объект Year или None, если ввод был пустым.
+    """
+
+    year_str = input(prompt).strip()
+    # Если год издания не указан, будет None
+    if not year_str:
+        return None
+
+    try:
+        year_int = int(year_str)
+        # Пробуем создать объект Year, позволяя __post_init__ обработать валидацию диапазона
+        year_obj = Year(value=year_int)
+        return year_obj
+    except ValueError as v:
+        logger.error(f'Ошибка в получении года издания: {v}')
+        return False
+    except Exception as e:
+        logger.error(f'Непредвиденная ошибка в получении года издания: {e}')
+        return False
+
+
 # 4. Напишите тестовый код, который демонстрирует работу всех функций.
 def main():
     """Основная функция программы"""
@@ -332,12 +360,48 @@ def main():
         # Добавление новой книги
         elif choice == '1':
             print('Вы выбрали добавить книгу.')
-            # Запрос названия, автора и года книги
-            title = input('Введите название книги: ')
-            author = input('Введите автора книги: ')
 
+            # Запрос и проверка названия книги
+            title = input('Введите название книги: ').strip()
+            if not title:
+                print('Название книги не может быть пустым.')
+                logger.warning('Поле "title" не может быть пустым. Функция "Добавить книгу" не выполнена.')
+                continue
 
-            add_book(DATABASE_NAME, 'Мастер и Маргарита', 'Михаил Булгаков', 1967)
+            # Запрос и проверка автора книги
+            author = input('Введите автора книги: ').strip()
+            if not author:
+                print('Автор не может быть пустым.')
+                logger.warning('Поле "author" не может быть пустым. Функция "Добавить книгу" не выполнена.')
+                continue
+            # Проверка на отсутствие цифр с использованием регулярных выражений.
+            # Ищет любую цифру в строке
+            if re.search(r'\d', author):
+                print('Автор не может содержать цифры.')
+                logger.warning('Поле "author" не может содержать цифры. Функция "Добавить книгу" не выполнена.')
+                continue
+
+            # Запрос и проверка года издания книги (опционально)
+            year_obj = get_year_input('Введите год издания книги (оставьте пустым для пропуска): ')
+
+            # Проверяем возникла ли ошибка при получении года издания
+            if year_obj is False:
+                print('Ошибка в получении года издания.')
+                logger.warning('Ошибка в получении года издания. Функция "Добавить книгу" не выполнена.')
+                continue
+
+            # Извлекаем int значение из объекта Year, если не None, иначе None
+            if year_obj is None:
+                year = None
+            else:
+                year = year_obj.value
+
+            # 'Мастер и Маргарита', 'Михаил Булгаков', 1967
+            book_id = add_book(DATABASE_NAME, title, author, year)
+            if book_id is not None:
+                print('Книга успешно добавлена!')
+            else:
+                print('Не удалось добавить книгу. Проверьте логи для подробной информации.')
 
     # Получение всех книг
     #get_all_books(DATABASE_NAME)
