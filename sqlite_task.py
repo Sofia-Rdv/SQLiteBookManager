@@ -403,8 +403,37 @@ def main():
                 book_id = add_book(DATABASE_NAME, title, author, year)
                 if book_id is not None:
                     print('Книга успешно добавлена!')
+                    logger.info(" Функция 'Добавить книгу' выполнена успешно.")
                 else:
                     print('Не удалось добавить книгу. Проверьте логи для подробной информации.')
+                    logger.warning(f'Ошибка при добавлении книги. Функция "Добавить книгу" не выполнена.')
+                    continue
+
+            elif choice == '2':
+                print('Вы выбрали получить список всех книг.')
+
+                # Получаем список книг
+                books = get_all_books(DATABASE_NAME)
+                # Проверяем результат выполнения функции
+                if books is None:
+                    print('Произошла ошибка в получении списка книг. Проверьте логи для подробной информации.')
+                    logger.warning('Произошла ошибка в получении списка книг. Функция "Получить список всех книг" не выполнена.')
+                    continue
+                # Если книги найдены, выводим их количество и сами книги
+                elif len(books) > 0:
+                    print(f'Найдено книг: {len(books)}.')
+                    for book in books:
+                        print(f'Книга с ID {book['id']}: {book['title']} {book['author']} {book['year']}')
+                    logger.info('Функция "Получить список всех книг" выполнена успешно (найдено книг: {}).'.format(len(books)))
+                # Если книг нет, выводим соответствующее сообщение, функция выполнена, поэтому continue не требуется
+                else:
+                    print('В базе данных пока нет ни одной книги.')
+                    logger.info('Функция "Получить список всех книг" выполнена, но книг в базе данных не найдено.')
+
+            elif choice == '3':
+                print('Вы выбрали обновить информацию о книге.')
+
+
 
     except Exception as e:
         print(f'Произошла критическая ошибка: {e}')
@@ -413,14 +442,8 @@ def main():
         logger.info(" Программа 'sqlite_task' завершена с ошибкой.")
         sys.exit(1)
 
-    # Получение всех книг
-    #get_all_books(DATABASE_NAME)
-
     # Обновление информации о книге
     #update_book(DATABASE_NAME, 1, author='М.А. Булгаков')
-    books = get_all_books(DATABASE_NAME)
-    for book in books:
-        print(f'Книга с ID {book['id']}: {book['title']} {book['author']} {book['year']}')
 
     # # Удаление книги
     # delete_book(DATABASE_NAME, 1)
