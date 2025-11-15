@@ -310,7 +310,7 @@ def delete_book(db_path: str, book_id: int) -> bool:
 
 
 # Вспомогательная функция для получения валидированного года издания книги от пользователя
-def get_year_input(prompt: str) -> Year | None | bool:
+def get_year_input(prompt: str) -> Year | None:
     """
     Запрашивает у пользователя год издания книги, используя класс Year для валидации.
     Поле года издания может быть пустым.
@@ -323,17 +323,17 @@ def get_year_input(prompt: str) -> Year | None | bool:
     if not year_str:
         return None
 
+    # Год издания должен быть целым числом, чтобы попасть в Year,
+    # если это не так, int() выбросить ValueError
     try:
         year_int = int(year_str)
-        # Пробуем создать объект Year, позволяя __post_init__ обработать валидацию диапазона
-        year_obj = Year(value=year_int)
-        return year_obj
-    except ValueError as v:
-        logger.error(f'Ошибка в получении года издания: {v}')
-        return False
-    except Exception as e:
-        logger.error(f'Непредвиденная ошибка в получении года издания: {e}')
-        return False
+    except ValueError:
+        raise ValueError(f'Год издания должен быть целым числом. Получено: {year_str}')
+
+    # Пробуем создать объект Year, позволяя __post_init__ обработать валидацию диапазона
+    # Если Year выбросит ValueError (из-за диапазона), main его перехватит
+    year_obj = Year(value=year_int)
+    return year_obj
 
 
 # 4. Напишите тестовый код, который демонстрирует работу всех функций.
@@ -341,67 +341,77 @@ def main():
     """Основная функция программы"""
     logger.info('Программа "sqlite_task" запущена.')
 
-    # 2. Создаем таблицу books и подключение к БД
-    initialize_database(DATABASE_NAME)
-    while True:
-        print('\nВыберите действие:')
-        print('1 - Добавить книгу')
-        print('2 - Получить список всех книг')
-        print('3 - Обновить информацию о книге')
-        print('4 - Удалить книгу по ID')
-        print('0 - Выход из программы.')
+    try:
+        # 2. Создаем таблицу books и подключение к БД
+        initialize_database(DATABASE_NAME)
 
-        choice = input('Введите номер действия: ')
-        if choice == '0':
-            print('Вы выбрали выход из программы.')
-            logger.info(" Программа 'sqlite_task' завершена по желанию пользователя.")
-            break
+        while True:
+            print('\nВыберите действие:')
+            print('1 - Добавить книгу')
+            print('2 - Получить список всех книг')
+            print('3 - Обновить информацию о книге')
+            print('4 - Удалить книгу по ID')
+            print('0 - Выход из программы.')
 
-        # Добавление новой книги
-        elif choice == '1':
-            print('Вы выбрали добавить книгу.')
+            choice = input('Введите номер действия: ')
+            if choice == '0':
+                print('Вы выбрали выход из программы.')
+                logger.info(" Программа 'sqlite_task' завершена по желанию пользователя.")
+                break
 
-            # Запрос и проверка названия книги
-            title = input('Введите название книги: ').strip()
-            if not title:
-                print('Название книги не может быть пустым.')
-                logger.warning('Поле "title" не может быть пустым. Функция "Добавить книгу" не выполнена.')
-                continue
+            # Добавление новой книги
+            elif choice == '1':
+                print('Вы выбрали добавить книгу.')
 
-            # Запрос и проверка автора книги
-            author = input('Введите автора книги: ').strip()
-            if not author:
-                print('Автор не может быть пустым.')
-                logger.warning('Поле "author" не может быть пустым. Функция "Добавить книгу" не выполнена.')
-                continue
-            # Проверка на отсутствие цифр с использованием регулярных выражений.
-            # Ищет любую цифру в строке
-            if re.search(r'\d', author):
-                print('Автор не может содержать цифры.')
-                logger.warning('Поле "author" не может содержать цифры. Функция "Добавить книгу" не выполнена.')
-                continue
+                # Запрос и проверка названия книги
+                title = input('Введите название книги: ').strip()
+                if not title:
+                    print('Название книги не может быть пустым.')
+                    logger.warning('Поле "title" не может быть пустым. Функция "Добавить книгу" не выполнена.')
+                    continue
 
-            # Запрос и проверка года издания книги (опционально)
-            year_obj = get_year_input('Введите год издания книги (оставьте пустым для пропуска): ')
+                # Запрос и проверка автора книги
+                author = input('Введите автора книги: ').strip()
+                if not author:
+                    print('Автор не может быть пустым.')
+                    logger.warning('Поле "author" не может быть пустым. Функция "Добавить книгу" не выполнена.')
+                    continue
+                # Проверка на отсутствие цифр с использованием регулярных выражений.
+                # Ищет любую цифру в строке
+                if re.search(r'\d', author):
+                    print('Автор не может содержать цифры.')
+                    logger.warning('Поле "author" не может содержать цифры. Функция "Добавить книгу" не выполнена.')
+                    continue
 
-            # Проверяем возникла ли ошибка при получении года издания
-            if year_obj is False:
-                print('Ошибка в получении года издания.')
-                logger.warning('Ошибка в получении года издания. Функция "Добавить книгу" не выполнена.')
-                continue
+                # Запрос и проверка года издания книги (опционально)
+                year_obj = None
+                try:
+                    year_obj = get_year_input('Введите год издания книги (оставьте пустым для пропуска): ')
+                except ValueError as v:
+                    print(f'Ошибка ввода года издания: {v}')
+                    logger.warning(f'Ошибка в получении года издания: {v}. Функция "Добавить книгу" не выполнена.')
+                    continue
+                except Exception as e:
+                    print(f'Непредвиденная ошибка при вводе года издания: {e}')
+                    logger.error(f'Непредвиденная ошибка в получении года издания: {e}. Функция "Добавить книгу" не выполнена.')
+                    continue
 
-            # Извлекаем int значение из объекта Year, если не None, иначе None
-            if year_obj is None:
-                year = None
-            else:
-                year = year_obj.value
+                # Извлекаем int значение из объекта Year, если не None, иначе None
+                year = year_obj.value if year_obj else None
 
-            # 'Мастер и Маргарита', 'Михаил Булгаков', 1967
-            book_id = add_book(DATABASE_NAME, title, author, year)
-            if book_id is not None:
-                print('Книга успешно добавлена!')
-            else:
-                print('Не удалось добавить книгу. Проверьте логи для подробной информации.')
+                # 'Мастер и Маргарита', 'Михаил Булгаков', 1967
+                book_id = add_book(DATABASE_NAME, title, author, year)
+                if book_id is not None:
+                    print('Книга успешно добавлена!')
+                else:
+                    print('Не удалось добавить книгу. Проверьте логи для подробной информации.')
+
+    except Exception as e:
+        print(f'Произошла критическая ошибка: {e}')
+        print("Подробности ошибки записаны в файл 'error.log'")
+        logger.critical(f'Критическая ошибка в работе программы: {e}', exc_info=True)
+        logger.info(" Программа 'sqlite_task' завершена с ошибкой.")
+        sys.exit(1)
 
     # Получение всех книг
     #get_all_books(DATABASE_NAME)
