@@ -47,20 +47,6 @@ class Year:
                 f'Год издания должен быть в диапазоне от {min_year} до {max_year}. Получено: {self.value}.')
 
 
-# @dataclass
-# class ID:
-#     """
-#     Класс представляющий ID книги.
-#     """
-#     value: int
-#
-#     def __post_init__(self) -> None:
-#         """
-#         Проверяет указанные пользователем значение на тип
-#         :return:
-#         """
-
-
 def create_connection(db_path: str) -> sqlite3.Connection | None:
     """
     Создает и возвращает подключение к базе данных SQLite.
@@ -332,6 +318,33 @@ def get_year_input(prompt: str) -> Year | None:
     :param prompt: Сообщение для пользователя.
     :return: Year | None: Валидированный объект Year или None, если ввод был пустым.
     :raise ValueError: Год издания должен быть целым числом.
+
+    >>> # Корректный ввод
+    >>> get_year_input('Введите год издания книги: ') # doctest: +SKIP
+    Введите год издания книги: 1789
+    Year(value=1789)
+
+    >>> # Введена пустая строка
+    >>> get_year_input('Введите год издания книги: ') # doctest: +SKIP
+    Введите год издания книги:
+    None
+
+    >>> # Введено нецелочисленное значение
+    >>> try:
+    ...     get_year_input('Введите год издания книги: ') # doctest: +SKIP
+    ... except ValueError as e:
+    ...     print(e)
+    Введите год издания книги: abc
+    Год издания должен быть целым числом. Получено: abc
+
+    >>> # Введен год не соответствующий диапазону
+    >>> try:
+    ...     get_year_input('Введите год издания книги: ') # doctest: +SKIP
+    ... except ValueError as e:
+    ...     print(e)
+    Введите год издания книги: 2029
+    Год издания должен быть в диапазоне от 868 до 2025. Получено: 2029
+
     """
 
     year_str = input(prompt).strip()
@@ -359,6 +372,27 @@ def get_id_input(prompt: str) -> int:
     :return: int: ID книги.
     :raise ValueError: Введена пустая строка.
     :raise ValueError: ID книги должен быть целым числом.
+
+    >>> # Корректный ввод ID
+    >>> get_id_input('Введите ID книги: ') # doctest: +SKIP
+    Введите ID книги: 4
+    4
+
+    >>> # Введена пустая строка
+    >>> try:
+    ...     get_id_input('Введите ID книги: ') # doctest: +SKIP
+    ... except ValueError as e:
+    ...     print(e)
+    Введите ID книги:
+    Введена пустая строка
+
+    >>> # Введено нечисловое значение
+    >>> try:
+    ...     get_id_input('Введите ID книги: ') # doctest: +SKIP
+    ... except ValueError as e:
+    ...     print(e)
+    Введите ID книги: abc
+    ID книги должен быть целым числом. Получено: abc
     """
     # id пользователя не может быть пустым, выбрасываем исключение в случае пустой строки
     id_str = input(prompt).strip()
@@ -516,10 +550,10 @@ def main():
                 updated_successfully = update_book(DATABASE_NAME, book_id_update, title_update, author_update,
                                                    year_update)
                 if not updated_successfully:
-                    print(
-                        f'Произошла ошибка при обновлении информации о книге с ID {book_id_update}. Проверьте логи для подробной информации.')
-                    logger.warning(
-                        'Произошла ошибка при обновлении информации о книге. Функция "Обновить информацию о книге" не выполнена.')
+                    print(f'Произошла ошибка при обновлении информации о книге с ID {book_id_update}.'
+                          f' Проверьте логи для подробной информации.')
+                    logger.warning('Произошла ошибка при обновлении информации о книге.'
+                                   ' Функция "Обновить информацию о книге" не выполнена.')
                     continue
 
                 print(f'Информация о книге с ID {book_id_update} успешно обновлена.')
