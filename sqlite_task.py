@@ -52,6 +52,10 @@ def create_connection(db_path: str) -> sqlite3.Connection | None:
     Создает и возвращает подключение к базе данных SQLite.
     :param db_path: str: Путь к базе данных.
     :return: sqlite3.Connection | None: Объект подключения к базе данных, если подключение успешно, иначе None.
+
+    >>> conn = create_connection(":memory:")
+    >>> isinstance(conn, sqlite3.Connection)
+    True
     """
     try:
         conn = sqlite3.connect(db_path)
@@ -107,6 +111,41 @@ def execute_query(
     :param params: QueryParams: Кортеж параметров для безопасной подстановке в запрос.
     :return: sqlite3.Cursor | None: Объект курсора после выполнения запроса, если запрос успешен.
                                     Возвращает None в случае ошибки выполнения запроса или отсутствия соединения.
+
+    >>> conn = create_connection(":memory:")
+    >>> create_table_query = '''
+    ... CREATE TABLE IF NOT EXISTS test_books (
+    ...     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ...     title TEXT NOT NULL,
+    ...     author TEXT NOT NULL,
+    ...     year INTEGER
+    ... );
+    ... '''
+    >>> cursor = execute_query(conn, create_table_query)
+    >>> cursor is not None
+    True
+
+    >>> insert_query = "INSERT INTO test_books (title, author, year) VALUES (?, ?, ?)"
+    >>> cursor = execute_query(conn, insert_query, ('Book_1', 'Author_1', 1789))
+    >>> cursor is not None
+    True
+    >>> conn.commit() # commit после INSERT для сохранения и видимости изменений
+
+    >>> select_query = "SELECT title, author, year FROM test_books WHERE id = ?"
+    >>> cursor = execute_query(conn, select_query, (1, ))
+    >>> cursor is not None
+    True
+    >>> row = cursor.fetchone()
+    >>> dict(row) # sqlite3.Row ведет себя как dict
+    {'title': 'Book_1', 'author': 'Author_1', 'year': 1789}
+
+    >>> # Пример ошибочного запроса
+    >>> error_query = "SELECT * FROM non_exists_table"
+    >>> cursor = execute_query(conn, error_query)
+    >>> cursor is None
+    True
+
+    >>> conn.close()
     """
     try:
         cursor = conn.cursor()
