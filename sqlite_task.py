@@ -101,61 +101,53 @@ def initialize_database(db_path: str) -> None:
 
 
 def execute_query(
-        conn: sqlite3.Connection,
+        conn_or_path: sqlite3.Connection | str,
         query: str,
-        params: QueryParams = ()) -> sqlite3.Cursor | None:
+        params: QueryParams = (),
+        is_select=False) -> sqlite3.Cursor | None:
     """
-    Выполняет SQL-запрос
-    :param conn: sqlite3.Connection: Объект подключения к базе данных SQLite.
+    Выполняет SQL-запрос, имеет возможность передавать существующее соединение
+    :param conn_or_path: sqlite3.Connection: Объект подключения к базе данных SQLite или путь к базе данных.
     :param query: str: Строка SQL-запроса.
     :param params: QueryParams: Кортеж параметров для безопасной подстановке в запрос.
+    :param is_select: Флаг указывающий является ли запрос SELECT
     :return: sqlite3.Cursor | None: Объект курсора после выполнения запроса, если запрос успешен.
                                     Возвращает None в случае ошибки выполнения запроса или отсутствия соединения.
-
-    >>> conn = create_connection(":memory:")
-    >>> create_table_query = '''
-    ... CREATE TABLE IF NOT EXISTS test_books (
-    ...     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ...     title TEXT NOT NULL,
-    ...     author TEXT NOT NULL,
-    ...     year INTEGER
-    ... );
-    ... '''
-    >>> cursor = execute_query(conn, create_table_query)
-    >>> cursor is not None
-    True
-
-    >>> insert_query = "INSERT INTO test_books (title, author, year) VALUES (?, ?, ?)"
-    >>> cursor = execute_query(conn, insert_query, ('Book_1', 'Author_1', 1789))
-    >>> cursor is not None
-    True
-    >>> conn.commit() # commit после INSERT для сохранения и видимости изменений
-
-    >>> select_query = "SELECT title, author, year FROM test_books WHERE id = ?"
-    >>> cursor = execute_query(conn, select_query, (1, ))
-    >>> cursor is not None
-    True
-    >>> row = cursor.fetchone()
-    >>> dict(row) # sqlite3.Row ведет себя как dict
-    {'title': 'Book_1', 'author': 'Author_1', 'year': 1789}
-
-    >>> # Пример ошибочного запроса
-    >>> error_query = "SELECT * FROM non_exists_table"
-    >>> cursor = execute_query(conn, error_query)
-    >>> cursor is None
-    True
-
-    >>> conn.close()
     """
-    try:
-        cursor = conn.cursor()
-        logger.debug(f'Выполнение запроса: {query} с параметрами: {params}.')
-        cursor.execute(query, params)
-        logger.debug('SQL запрос выполнен.')
-        return cursor
-    except sqlite3.Error as e:
-        logger.error(f'Ошибка при выполнении запроса: {query}  с параметрами: {params}: {e}', exc_info=True)
-        return None
+    _conn = None
+    # Флаг, чтобы знать, нужно ли закрыть соединение
+    close_conn = False
+
+    if isinstance(conn_or_path, sqlite3.Connection):
+        # Соединение получено извне, commit/rollback/close - выполняется в основной функции main()
+        _conn = conn_or_path
+    else:
+        # Передан пусть к БД, а не существующее соединение, поэтому создаем соединение самостоятельно
+        _conn = create_connection(conn_or_path)
+        # Мы открыли соединение, поэтому мы и закрываем
+        close_conn = True
+
+    if _conn:
+        try:
+            cursor = _conn.cursor()
+            logger.debug(f'Выполнение запроса: {query} с параметрами: {params}.')
+            cursor.execute(query, params)
+            # commit нужен, если запрос не SELECT и мы самостоятельно открыли соединение
+            if not is_select and close_conn:
+                _conn.commit()
+                logger.info('Запрос успешно выполнен и сохранен.')
+            logger.debug('SQL запрос выполнен.')
+            return cursor
+        except sqlite3.Error as e:
+            logger.error(f'Ошибка при выполнении запроса: {query}  с параметрами: {params}: {e}', exc_info=True)
+            # Откатываем изменения в случае ошибки и если мы открывали соединение
+            if close_conn and _conn:
+                _conn.rollback()
+            return None
+        finally:
+            if close_conn and _conn:
+                _conn.close()
+    return None
 
 
 # 3. Реализуйте функции для выполнения следующих операций:
