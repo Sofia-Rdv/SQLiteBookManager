@@ -1,0 +1,648 @@
+import sqlite3
+import logging
+import sys
+from typing import Any
+from dataclasses import dataclass
+from datetime import datetime
+import re  # для проверки автора
+
+# Импортируем функцию настройки логирования из файла с конфигурацией
+from my_logger_config import setup_logging
+
+# Вызов функции настройки логирования (ОДИН РАЗ) при запуске программы
+setup_logging()
+
+# Получения экземпляра логгера
+logger = logging.getLogger('my_app')
+
+# 1. Создайте базу данных с именем library.db
+DATABASE_NAME = 'library.db'
+
+# Псевдоним типа для параметров запроса
+QueryParams = tuple[Any, ...]
+
+
+@dataclass
+class Year:
+    """
+    Класс представляющий год издания книги.
+    Первая в мире печатная книга была издана в Китае 11 мая 868 года ('Алмазная сутра').
+    """
+    value: int
+
+    def __post_init__(self) -> None:
+        """
+        Проверяет указанное пользователем значение на допустимый диапазон и тип.
+        :raise ValueError: Год издания должен быть целым числом.
+        :raise ValueError: Год издания должен быть в диапазоне от 868 до 2025.
+        """
+        min_year = 868
+        max_year = datetime.now().year
+
+        if not isinstance(self.value, int):
+            raise ValueError(f'Год издания должен быть целым числом. Получено: {type(self.value).__name__}.')
+
+        if not min_year <= self.value <= max_year:
+            raise ValueError(
+                f'Год издания должен быть в диапазоне от {min_year} до {max_year}. Получено: {self.value}.')
+
+
+def create_connection(db_path: str) -> sqlite3.Connection | None:
+    """
+    Создает и возвращает подключение к базе данных SQLite.
+    :param db_path: str: Путь к базе данных.
+    :return: sqlite3.Connection | None: Объект подключения к базе данных, если подключение успешно, иначе None.
+
+    >>> conn = create_connection(":memory:")
+    >>> isinstance(conn, sqlite3.Connection)
+    True
+    """
+    try:
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        logger.info(f'Успешное подключение к базе данных: {db_path}')
+        return conn
+    except sqlite3.Error as e:
+        logger.error(f'Ошибка при подключении к базе данных "{db_path}": {e}', exc_info=True)
+        return None
+
+
+def initialize_database(db_path: str) -> None:
+    """
+    Инициализирует базу данных и создает таблицу books.
+    :param db_path: str: Путь к базе данных.
+    """
+    try:
+        with create_connection(db_path) as conn:
+            if conn:
+                # SQL-запрос для создания таблицы
+                create_table_books: str = '''
+                CREATE TABLE IF NOT EXISTS books (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    author TEXT NOT NULL,
+                    year INTEGER
+                );
+                '''
+                # Выполнение SQL-запроса
+                conn.execute(create_table_books)
+                # commit() - Вызывается автоматически with
+                logger.info(f'Таблица "books" проверена/создана в {db_path}.')
+            else:
+                logger.critical(f'Не удалось установить соединение с базой данных {db_path} для инициализации.')
+                # Завершаем работу программы, так как нет соединения с базой данных
+                exit(1)
+        # Соединение будет автоматически закрыто при выходе из блока with
+    except sqlite3.Error as e:
+        logger.critical(f'Ошибка при инициализации базы данных {db_path}: {e}', exc_info=True)
+        # rollback() вызывается автоматически with при ошибке
+        # close() вызывается автоматически with в любом случае
+        exit(1)
+
+
+def execute_query(
+        conn: sqlite3.Connection,
+        query: str,
+        params: QueryParams = ()) -> sqlite3.Cursor | None:
+    """
+    Выполняет SQL-запрос
+    :param conn: sqlite3.Connection: Объект подключения к базе данных SQLite.
+    :param query: str: Строка SQL-запроса.
+    :param params: QueryParams: Кортеж параметров для безопасной подстановке в запрос.
+    :return: sqlite3.Cursor | None: Объект курсора после выполнения запроса, если запрос успешен.
+                                    Возвращает None в случае ошибки выполнения запроса или отсутствия соединения.
+
+    >>> conn = create_connection(":memory:")
+    >>> create_table_query = '''
+    ... CREATE TABLE IF NOT EXISTS test_books (
+    ...     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ...     title TEXT NOT NULL,
+    ...     author TEXT NOT NULL,
+    ...     year INTEGER
+    ... );
+    ... '''
+    >>> cursor = execute_query(conn, create_table_query)
+    >>> cursor is not None
+    True
+
+    >>> insert_query = "INSERT INTO test_books (title, author, year) VALUES (?, ?, ?)"
+    >>> cursor = execute_query(conn, insert_query, ('Book_1', 'Author_1', 1789))
+    >>> cursor is not None
+    True
+    >>> conn.commit() # commit после INSERT для сохранения и видимости изменений
+
+    >>> select_query = "SELECT title, author, year FROM test_books WHERE id = ?"
+    >>> cursor = execute_query(conn, select_query, (1, ))
+    >>> cursor is not None
+    True
+    >>> row = cursor.fetchone()
+    >>> dict(row) # sqlite3.Row ведет себя как dict
+    {'title': 'Book_1', 'author': 'Author_1', 'year': 1789}
+
+    >>> # Пример ошибочного запроса
+    >>> error_query = "SELECT * FROM non_exists_table"
+    >>> cursor = execute_query(conn, error_query)
+    >>> cursor is None
+    True
+
+    >>> conn.close()
+    """
+    try:
+        cursor = conn.cursor()
+        logger.debug(f'Выполнение запроса: {query} с параметрами: {params}.')
+        cursor.execute(query, params)
+        logger.debug('SQL запрос выполнен.')
+        return cursor
+    except sqlite3.Error as e:
+        logger.error(f'Ошибка при выполнении запроса: {query}  с параметрами: {params}: {e}', exc_info=True)
+        return None
+
+
+# 3. Реализуйте функции для выполнения следующих операций:
+# Добавление новой книги:
+# Функция должна принимать название книги, автора и год издания и добавлять новую запись в таблицу books.
+def add_book(
+        db_path: str,
+        title: str,
+        author: str,
+        year: int | None = None) -> int | None:
+    """
+    Добавляет новую книгу в таблицу books.
+    :param db_path: str: Путь к базе данных.
+    :param title: str: Название книги.
+    :param author: str: Автор книги.
+    :param year: int | None: Год издания книги (опционально).
+    :return: int | None: ID только что добавленной книги, если успешно, иначе None.
+    """
+    new_book_id: int | None = None
+    # SQL-запрос для добавления книги в таблицу
+    sql_query: str = '''INSERT INTO books (title, author, year) VALUES (?, ?, ?)'''
+    try:
+        with create_connection(db_path) as conn:
+            # Проверка соединения
+            if conn is None:
+                logger.error('Не удалось добавить книгу: нет подключения к базе данных.')
+                return None
+
+            cursor = execute_query(conn, sql_query, (title, author, year))
+            # Проверка курсора
+            if cursor is None:
+                logger.error(f'Не удалось выполнить запрос на добавление книги "{title}" (автор : {author}).')
+                return None
+
+            # Основная логика в случае успешного соединения и выполнения запроса
+            # получаем ID добавленной записи
+            new_book_id = cursor.lastrowid
+            logger.info(
+                f'Книга "{title}" (автор : {author}, год издания : {year}) успешно добавлена с ID: {new_book_id}.')
+
+    except sqlite3.Error as e:
+        logger.error(f'Ошибка при добавлении книги в таблицу: {e}.', exc_info=True)
+        return None
+
+    return new_book_id
+
+
+# Получение всех книг:
+# Функция должна возвращать список всех книг, хранящихся в базе данных.
+def get_all_books(db_path: str) -> None | list[tuple[int, str, str, int]]:
+    """
+    Возвращает список всех книг из таблицы books.
+    :param db_path: str: Путь к базе данных.
+    :return: list[tuple[int, str, str, int]] | None: Список всех книг из таблицы, или None.
+    """
+    books: list[tuple[int, str, str, int]] | None = None
+    # SQL-запрос для получения списка всех книг
+    sql_query: str = "SELECT id, title, author, year FROM books"
+    try:
+        with create_connection(db_path) as conn:
+            # Проверка соединения
+            if conn is None:
+                logger.error('Не удалось получить книги: нет подключения к базе данных.')
+                return None
+
+            cursor = execute_query(conn, sql_query)
+            # Проверка курсора
+            if cursor is None:
+                logger.warning('Не удалось выполнить запрос на получение всех книг.')
+                return None
+
+            # Основная логика в случае успешного соединения и выполнения запроса
+            books = cursor.fetchall()
+            num_books = len(books)
+            if num_books == 0:
+                logger.info(f'На данный момент в таблице 0 книг.')
+            else:
+                logger.info(f'Получено {num_books} книг из базы данных.')
+
+    except sqlite3.Error as e:
+        logger.error(f'Ошибка при получении списка книг: {e}.', exc_info=True)
+        return None
+
+    return books
+
+
+# Обновление информации о книге:
+# Функция должна принимать идентификатор книги и новые данные (название, автора, год издания)
+# и обновлять соответствующую запись в таблице.
+def update_book(
+        db_path: str,
+        book_id: int,
+        title: str | None = None,
+        author: str | None = None,
+        year: int | None = None) -> bool:
+    """
+    Обновляет информацию о книге по ее ID.
+    :param db_path: str: Путь к базе данных.
+    :param book_id: int: Идентификатор книги.
+    :param title: str | None: Новое название книги (опционально).
+    :param author: str | None: Новый автор книги (опционально).
+    :param year: int | None: Новый год издания книги (опционально).
+    :return: bool: True - если книга успешно обновлена, False - если произошла ошибка или книга не найдена.
+    """
+
+    updates: list[str] = []
+    params: list[str | int] = []
+    updated_successfully: bool = False
+
+    if title is not None:
+        updates.append('title = ?')
+        params.append(title)
+    if author is not None:
+        updates.append('author = ?')
+        params.append(author)
+    if year is not None:
+        updates.append('year = ?')
+        params.append(year)
+
+    if not updates:
+        logger.warning(f'Попытка обновления книги с ID {book_id} не удалась. Не переданы новые данные.')
+        return False
+
+    # SQL-запрос для обновления информации о указанной книге
+    sql_query: str = f"UPDATE books SET {', '.join(updates)} WHERE id = ?"
+    params.append(book_id)
+
+    try:
+        with create_connection(db_path) as conn:
+            # Проверка соединения
+            if conn is None:
+                logger.error('Не удалось обновить информацию о книге: нет подключения к базе данных.')
+                return False
+
+            cursor = execute_query(conn, sql_query, tuple(params))
+            # Проверка курсора
+            if cursor is None:
+                logger.error(f'Не удалось выполнить запрос на обновление информации о книге с ID {book_id}.')
+                return False
+
+            # Основная логика в случае успешного соединения и выполнения запроса
+            # Проверяем, сколько строк было затронуто обновлением
+            if cursor.rowcount > 0:
+                logger.info(f'Информация о книге с ID {book_id} успешно обновлена.')
+                updated_successfully = True
+            else:
+                logger.warning(f'Попытка обновления книги с ID {book_id} не удалась. Книга не найдена.')
+
+    except sqlite3.Error as e:
+        logger.error(f'Ошибка при обновлении информации о книге с ID {book_id}: {e}', exc_info=True)
+        return False
+
+    return updated_successfully
+
+
+# 5. Реализуйте функцию для удаления книги по ее идентификатору и добавьте соответствующий тест в основной код.
+def delete_book(db_path: str, book_id: int) -> bool:
+    """
+    Удаляет книгу из таблицы book по ID.
+    :param db_path: str: Путь к базе данных.
+    :param book_id: int: Идентификатор книги.
+    :return: bool: True - если книга успешно удалена, False - если произошла ошибка или книга не найдена.
+    """
+    deleted_successfully: bool = False
+    sql_query: str = "DELETE FROM books WHERE id = ?"
+    try:
+        with create_connection(db_path) as conn:
+            # Проверка соединения
+            if conn is None:
+                logger.error('Не удалось удалить книгу: нет подключения к базе данных.')
+                return False
+
+            cursor = execute_query(conn, sql_query, (book_id,))
+            # Проверка курсора
+            if cursor is None:
+                logger.error(f'Не удалось выполнить запрос на удаление книги с ID {book_id}.')
+                return False
+
+            # Основная логика в случае успешного соединения и выполнения запроса
+            # Проверяем, была ли удалена книга
+            if cursor.rowcount > 0:
+                logger.info(f'Книга с ID {book_id} успешно удалена.')
+                deleted_successfully = True
+            else:
+                logger.warning(f'Попытка удаления книги с ID {book_id} не удалась. Книга не найдена.')
+
+    except sqlite3.Error as e:
+        logger.error(f'Ошибка при удалении книги с ID {book_id}: {e}.')
+        return False
+
+    return deleted_successfully
+
+
+# Вспомогательная функция для получения валидированного года издания книги от пользователя
+def get_year_input(prompt: str) -> Year | None:
+    """
+    Запрашивает у пользователя год издания книги, используя класс Year для валидации.
+    Поле года издания может быть пустым.
+    :param prompt: Сообщение для пользователя.
+    :return: Year | None: Валидированный объект Year или None, если ввод был пустым.
+    :raise ValueError: Год издания должен быть целым числом.
+
+    >>> # Корректный ввод
+    >>> get_year_input('Введите год издания книги: ') # doctest: +SKIP
+    Введите год издания книги: 1789
+    Year(value=1789)
+
+    >>> # Введена пустая строка
+    >>> get_year_input('Введите год издания книги: ') # doctest: +SKIP
+    Введите год издания книги:
+    None
+
+    >>> # Введено нецелочисленное значение
+    >>> try:
+    ...     get_year_input('Введите год издания книги: ') # doctest: +SKIP
+    ... except ValueError as e:
+    ...     print(e)
+    Введите год издания книги: abc
+    Год издания должен быть целым числом. Получено: abc
+
+    >>> # Введен год не соответствующий диапазону
+    >>> try:
+    ...     get_year_input('Введите год издания книги: ') # doctest: +SKIP
+    ... except ValueError as e:
+    ...     print(e)
+    Введите год издания книги: 2029
+    Год издания должен быть в диапазоне от 868 до 2025. Получено: 2029
+
+    """
+
+    year_str = input(prompt).strip()
+    # Если год издания не указан, будет None
+    if not year_str:
+        return None
+
+    # Год издания должен быть целым числом, чтобы попасть в Year,
+    # если это не так, int() выбросить ValueError
+    try:
+        year_int = int(year_str)
+    except ValueError:
+        raise ValueError(f'Год издания должен быть целым числом. Получено: {year_str}')
+
+    # Пробуем создать объект Year, позволяя __post_init__ обработать валидацию диапазона
+    # Если Year выбросит ValueError (из-за диапазона), main его перехватит
+    year_obj = Year(value=year_int)
+    return year_obj
+
+
+def get_id_input(prompt: str) -> int:
+    """
+    Запрашивает у пользователя ID книги и преобразовывает в тип int.
+    :param prompt: Сообщение для пользователя.
+    :return: int: ID книги.
+    :raise ValueError: Введена пустая строка.
+    :raise ValueError: ID книги должен быть целым числом.
+
+    >>> # Корректный ввод ID
+    >>> get_id_input('Введите ID книги: ') # doctest: +SKIP
+    Введите ID книги: 4
+    4
+
+    >>> # Введена пустая строка
+    >>> try:
+    ...     get_id_input('Введите ID книги: ') # doctest: +SKIP
+    ... except ValueError as e:
+    ...     print(e)
+    Введите ID книги:
+    Введена пустая строка
+
+    >>> # Введено нечисловое значение
+    >>> try:
+    ...     get_id_input('Введите ID книги: ') # doctest: +SKIP
+    ... except ValueError as e:
+    ...     print(e)
+    Введите ID книги: abc
+    ID книги должен быть целым числом. Получено: abc
+    """
+    # id пользователя не может быть пустым, выбрасываем исключение в случае пустой строки
+    id_str = input(prompt).strip()
+    if not id_str:
+        raise ValueError('Введена пустая строка')
+
+    # id пользователя должен быть целым числом, если преобразовать int() невозможно, выбрасывается исключение
+    try:
+        id_int = int(id_str)
+        return id_int
+    except ValueError:
+        raise ValueError(f'ID книги должен быть целым числом. Получено: {id_str}')
+
+
+# 4. Напишите тестовый код, который демонстрирует работу всех функций.
+def main():
+    """
+    Основная функция программы.
+    Взаимодействие с пользователем через запросы на выбор действия, названия книги, автора, года издания.
+    """
+    logger.info('Программа "sqlite_task" запущена.')
+
+    try:
+        # 2. Создаем таблицу books и подключение к БД
+        initialize_database(DATABASE_NAME)
+
+        while True:
+            print('\nВыберите действие:')
+            print('1 - Добавить книгу')
+            print('2 - Получить список всех книг')
+            print('3 - Обновить информацию о книге')
+            print('4 - Удалить книгу по ID')
+            print('0 - Выход из программы.')
+
+            choice = input('Введите номер действия: ')
+            if choice == '0':
+                print('Вы выбрали выход из программы.')
+                logger.info(" Программа 'sqlite_task' завершена по желанию пользователя.")
+                break
+
+            # Добавление новой книги
+            elif choice == '1':
+                print('Вы выбрали добавить книгу.')
+
+                # Запрос и проверка названия книги
+                title = input('Введите название книги: ').strip()
+                if not title:
+                    print('Название книги не может быть пустым.')
+                    logger.warning('Поле "title" не может быть пустым. Функция "Добавить книгу" не выполнена.')
+                    continue
+
+                # Запрос и проверка автора книги
+                author = input('Введите автора книги: ').strip()
+                if not author:
+                    print('Автор не может быть пустым.')
+                    logger.warning('Поле "author" не может быть пустым. Функция "Добавить книгу" не выполнена.')
+                    continue
+                # Проверка на отсутствие цифр с использованием регулярных выражений.
+                # Ищет любую цифру в строке
+                if re.search(r'\d', author):
+                    print('Автор не может содержать цифры.')
+                    logger.warning('Поле "author" не может содержать цифры. Функция "Добавить книгу" не выполнена.')
+                    continue
+
+                # Запрос и проверка года издания книги (опционально)
+                try:
+                    year_obj = get_year_input('Введите год издания книги (оставьте пустым для пропуска): ')
+                except ValueError as v:
+                    print(f'Ошибка ввода года издания: {v}')
+                    logger.warning(f'Ошибка в получении года издания: {v}. Функция "Добавить книгу" не выполнена.')
+                    continue
+                except Exception as e:
+                    print(f'Непредвиденная ошибка при вводе года издания: {e}')
+                    logger.error(f'Непредвиденная ошибка в получении года издания: {e}.'
+                                 f' Функция "Добавить книгу" не выполнена.')
+                    continue
+
+                # Извлекаем int значение из объекта Year, если не None, иначе None
+                year = year_obj.value if year_obj else None
+
+                # 'Мастер и Маргарита', 'Михаил Булгаков', 1967
+                book_id = add_book(DATABASE_NAME, title, author, year)
+                if book_id is not None:
+                    print('Книга успешно добавлена!')
+                    logger.info(" Функция 'Добавить книгу' выполнена успешно.")
+                else:
+                    print('Не удалось добавить книгу. Проверьте логи для подробной информации.')
+                    logger.warning(f'Ошибка при добавлении книги. Функция "Добавить книгу" не выполнена.')
+                    # continue
+
+            # Получение списка всех книг
+            elif choice == '2':
+                print('Вы выбрали получить список всех книг.')
+
+                # Получаем список книг
+                books = get_all_books(DATABASE_NAME)
+
+                # Проверяем результат выполнения функции
+                if books is None:
+                    print('Произошла ошибка в получении списка книг. Проверьте логи для подробной информации.')
+                    logger.warning('Произошла ошибка в получении списка книг.'
+                                   ' Функция "Получить список всех книг" не выполнена.')
+                    continue
+                # Если книги найдены, выводим их количество и сами книги
+                elif len(books) > 0:
+                    print(f'Найдено книг: {len(books)}.')
+                    for book in books:
+                        print(f'Книга с ID {book['id']}: {book['title']} {book['author']} {book['year']}')
+                    logger.info(
+                        'Функция "Получить список всех книг" выполнена успешно (найдено книг: {}).'.format(len(books)))
+                # Если книг нет, выводим соответствующее сообщение, функция выполнена, поэтому continue не требуется
+                else:
+                    print('В базе данных пока нет ни одной книги.')
+                    logger.info('Функция "Получить список всех книг" выполнена, но книг в базе данных не найдено.')
+
+            # Обновление информации о книге
+            elif choice == '3':
+                print('Вы выбрали обновить информацию о книге.')
+
+                # Запрос данных для обновления информации о книге
+                try:
+                    book_id_update = get_id_input('Введите ID книги для обновления: ')
+                except ValueError as v:
+                    print(f'Ошибка ввода ID книги: {v}')
+                    logger.warning(f'Ошибка в получении ID книги: {v}.'
+                                   f' Функция "Обновить информацию о книге" не выполнена.')
+                    continue
+                except Exception as e:
+                    print(f'Непредвиденная ошибка при вводе ID книги: {e}')
+                    logger.error(f'Непредвиденная ошибка в получении ID книги: {e}.'
+                                 f' Функция "Обновить информацию о книге" не выполнена.')
+                    continue
+
+                title_update = input('Введите новое название книги (оставьте пустым для пропуска): ').strip()
+                author_update = input('Введите нового автора (оставьте пустым для пропуска): ').strip()
+
+                try:
+                    year_obj_update = get_year_input('Введите новый год издания книги (оставьте пустым для пропуска): ')
+                except ValueError as v:
+                    print(f'Ошибка ввода года издания: {v}')
+                    logger.warning(f'Ошибка в получении года издания: {v}.'
+                                   f' Функция "Обновить информацию о книге" не выполнена.')
+                    continue
+                except Exception as e:
+                    print(f'Непредвиденная ошибка при вводе года издания: {e}')
+                    logger.error(
+                        f'Непредвиденная ошибка в получении года издания: {e}.'
+                        f' Функция "Обновить информацию о книге" не выполнена.')
+                    continue
+
+                year_update = year_obj_update.value if year_obj_update else None
+                title_update = title_update if title_update else None
+                author_update = author_update if author_update else None
+
+                updated_successfully = update_book(DATABASE_NAME, book_id_update, title_update, author_update,
+                                                   year_update)
+                if not updated_successfully:
+                    print(f'Произошла ошибка при обновлении информации о книге с ID {book_id_update}.'
+                          f' Проверьте логи для подробной информации.')
+                    logger.warning('Произошла ошибка при обновлении информации о книге.'
+                                   ' Функция "Обновить информацию о книге" не выполнена.')
+                    continue
+
+                print(f'Информация о книге с ID {book_id_update} успешно обновлена.')
+                logger.info('Функция "Обновить информацию о книге" выполнена успешно.')
+
+            elif choice == '4':
+                print('Вы выбрали удалить книгу по ID.')
+
+                # Запрос ID книги для удаления
+                try:
+                    book_id_delete = get_id_input('Введите ID книги для удаления: ')
+                except ValueError as v:
+                    print(f'Ошибка ввода ID книги: {v}')
+                    logger.warning(f'Ошибка в получении ID книги: {v}.'
+                                   f' Функция "Удалить книгу по ID" не выполнена.')
+                    continue
+                except Exception as e:
+                    print(f'Непредвиденная ошибка при вводе ID книги: {e}')
+                    logger.error(f'Непредвиденная ошибка в получении ID книги: {e}.'
+                                 f' Функция "Удалить книгу по ID" не выполнена.')
+                    continue
+
+                deleted_successfully = delete_book(DATABASE_NAME, book_id_delete)
+                if not deleted_successfully:
+                    print(f'Произошла ошибка при удалении книги с ID {book_id_delete}.'
+                          f' Проверьте логи для подробной информации.')
+                    logger.warning('Произошла ошибка при удалении книги.'
+                                   ' Функция "Удалить книгу по ID" не выполнена.')
+                    continue
+
+                print(f'Книга с ID {book_id_delete} успешно удалена.')
+                logger.info('Функция "Удалить книгу по ID" выполнена успешно.')
+
+            else:
+                print('Неверный выбор, попробуйте снова.')
+                logger.warning('Неверный выбор, неизвестный номер действия. Попробуйте снова.')
+
+    except ValueError as v:
+        print(f'Ошибка ввода данных: {v}')
+        logger.error(f'Ошибка ввода данных: {v}')
+        logger.info(" Программа 'sqlite_task' завершена с ошибкой.")
+        sys.exit(1)
+
+    except Exception as e:
+        print(f'Произошла критическая ошибка: {e}')
+        print("Подробности ошибки записаны в файл 'error.log'")
+        logger.critical(f'Критическая ошибка в работе программы: {e}', exc_info=True)
+        logger.info(" Программа 'sqlite_task' завершена с ошибкой.")
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()
