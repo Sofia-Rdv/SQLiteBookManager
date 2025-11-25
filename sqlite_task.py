@@ -67,51 +67,63 @@ def create_connection(db_path: str) -> sqlite3.Connection | None:
         return None
 
 
-def initialize_database(db_path: str) -> None:
+def initialize_database(db_path: str, conn: sqlite3.Connection | None = None) -> bool:
     """
     Инициализирует базу данных и создает таблицу books.
     :param db_path: str: Путь к базе данных.
+    :param conn: sqlite3.Connection | None: Существующее соединение, если передали с вызовом функции, иначе None.
     """
-    try:
-        with create_connection(db_path) as conn:
-            if conn:
-                # SQL-запрос для создания таблицы
-                create_table_books: str = '''
-                CREATE TABLE IF NOT EXISTS books (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    title TEXT NOT NULL,
-                    author TEXT NOT NULL,
-                    year INTEGER
-                );
-                '''
-                # Выполнение SQL-запроса
-                conn.execute(create_table_books)
-                # commit() - Вызывается автоматически with
-                logger.info(f'Таблица "books" проверена/создана в {db_path}.')
-            else:
-                logger.critical(f'Не удалось установить соединение с базой данных {db_path} для инициализации.')
-                # Завершаем работу программы, так как нет соединения с базой данных
-                exit(1)
-        # Соединение будет автоматически закрыто при выходе из блока with
-    except sqlite3.Error as e:
-        logger.critical(f'Ошибка при инициализации базы данных {db_path}: {e}', exc_info=True)
-        # rollback() вызывается автоматически with при ошибке
-        # close() вызывается автоматически with в любом случае
-        exit(1)
+    _conn = conn
+    close_conn = False
+    if _conn is None:
+        _conn = create_connection(db_path)
+        close_conn = True
+
+    if _conn:
+        try:
+            cursor = _conn.cursor()
+            # SQL-запрос для создания таблицы
+            create_table_books: str = '''
+            CREATE TABLE IF NOT EXISTS books (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                author TEXT NOT NULL,
+                year INTEGER
+            );
+            '''
+            # Выполнение SQL-запроса
+            cursor.execute(create_table_books)
+            # CREATE TABLE требует commit()
+            if close_conn:
+                _conn.commit()
+            logger.info(f'Таблица "books" проверена/создана в {db_path}.')
+            return True
+        except sqlite3.Error as e:
+            logger.error(f'Ошибка при инициализации базы данных {db_path}: {e}', exc_info=True)
+            # Откатываем изменения в случае ошибки, если мы открывали соединение
+            if close_conn and _conn:
+                _conn.rollback()
+            return False
+        # Закрываем соединение с БД, если мы его открывали, независимо от результата выполнения функции
+        finally:
+            if close_conn and _conn:
+                _conn.close()
+    return False
 
 
 def execute_query(
         conn_or_path: sqlite3.Connection | str,
         query: str,
         params: QueryParams = (),
-        is_select=False) -> sqlite3.Cursor | None:
+        is_select: bool = False) -> list[sqlite3.Row] | int | None:
     """
     Выполняет SQL-запрос, имеет возможность передавать существующее соединение
-    :param conn_or_path: sqlite3.Connection: Объект подключения к базе данных SQLite или путь к базе данных.
+    :param conn_or_path: sqlite3.Connection | str: Объект подключения к базе данных SQLite или путь к базе данных.
     :param query: str: Строка SQL-запроса.
     :param params: QueryParams: Кортеж параметров для безопасной подстановке в запрос.
     :param is_select: Флаг указывающий является ли запрос SELECT
-    :return: sqlite3.Cursor | None: Объект курсора после выполнения запроса, если запрос успешен.
+    :return: list[sqlite3.Row] | int | None: Список объектов Row, ID добавленной книги или количество затронутых строк
+                                    удалением или обновлением книги, после выполнения запроса, если запрос успешен.
                                     Возвращает None в случае ошибки выполнения запроса или отсутствия соединения.
     """
     _conn = None
@@ -122,7 +134,7 @@ def execute_query(
         # Соединение получено извне, commit/rollback/close - выполняется в основной функции main()
         _conn = conn_or_path
     else:
-        # Передан пусть к БД, а не существующее соединение, поэтому создаем соединение самостоятельно
+        # Передан путь к БД, а не существующее соединение, поэтому создаем соединение самостоятельно
         _conn = create_connection(conn_or_path)
         # Мы открыли соединение, поэтому мы и закрываем
         close_conn = True
@@ -133,17 +145,31 @@ def execute_query(
             logger.debug(f'Выполнение запроса: {query} с параметрами: {params}.')
             cursor.execute(query, params)
             # commit нужен, если запрос не SELECT и мы самостоятельно открыли соединение
-            if not is_select and close_conn:
-                _conn.commit()
-                logger.info('Запрос успешно выполнен и сохранен.')
-            logger.debug('SQL запрос выполнен.')
+            if is_select:
+                result_data = cursor.fetchall()
+                logger.debug('SQL SELECT запрос выполнен, данные получены.')
+                return result_data
+            else:
+                if close_conn:
+                    _conn.commit()
+                    logger.info('Запрос успешно выполнен и сохранен.')
+
+                # Определяем тип запроса для возврата соответствующей информации
+                type_query = query.strip().upper()
+                if type_query.startswith('INSERT'):
+                    # Возвращаем int ID добавленной книги
+                    return cursor.lastrowid
+                elif type_query.startswith(('UPDATE', 'DELETE')):
+                    # Возвращает int количество затронутых строк
+                    return cursor.rowcount
             return cursor
         except sqlite3.Error as e:
             logger.error(f'Ошибка при выполнении запроса: {query}  с параметрами: {params}: {e}', exc_info=True)
-            # Откатываем изменения в случае ошибки и если мы открывали соединение
+            # Откатываем изменения в случае ошибки, если мы открывали соединение
             if close_conn and _conn:
                 _conn.rollback()
             return None
+        # Закрываем соединение с БД, если мы его открывали, независимо от результата выполнения функции
         finally:
             if close_conn and _conn:
                 _conn.close()
@@ -157,36 +183,30 @@ def add_book(
         db_path: str,
         title: str,
         author: str,
-        year: int | None = None) -> int | None:
+        year: int | None = None,
+        conn: sqlite3.Connection | None = None) -> int | None:
     """
     Добавляет новую книгу в таблицу books.
     :param db_path: str: Путь к базе данных.
     :param title: str: Название книги.
     :param author: str: Автор книги.
     :param year: int | None: Год издания книги (опционально).
+    :param conn: sqlite3.Connection | None: Существующее соединение, если передали с вызовом функции, иначе None.
     :return: int | None: ID только что добавленной книги, если успешно, иначе None.
     """
     new_book_id: int | None = None
     # SQL-запрос для добавления книги в таблицу
     sql_query: str = '''INSERT INTO books (title, author, year) VALUES (?, ?, ?)'''
     try:
-        with create_connection(db_path) as conn:
-            # Проверка соединения
-            if conn is None:
-                logger.error('Не удалось добавить книгу: нет подключения к базе данных.')
-                return None
-
-            cursor = execute_query(conn, sql_query, (title, author, year))
-            # Проверка курсора
-            if cursor is None:
-                logger.error(f'Не удалось выполнить запрос на добавление книги "{title}" (автор : {author}).')
-                return None
-
-            # Основная логика в случае успешного соединения и выполнения запроса
-            # получаем ID добавленной записи
-            new_book_id = cursor.lastrowid
-            logger.info(
-                f'Книга "{title}" (автор : {author}, год издания : {year}) успешно добавлена с ID: {new_book_id}.')
+        new_book_id = execute_query(conn if conn else db_path, sql_query, (title, author, year))
+        # Проверка курсора
+        if new_book_id is None:
+            logger.error(f'Не удалось выполнить запрос на добавление книги "{title}" (автор : {author}).')
+            return None
+        # Основная логика в случае успешного соединения и выполнения запроса
+        # получаем ID добавленной записи
+        logger.info(
+            f'Книга "{title}" (автор : {author}, год издания : {year}) успешно добавлена с ID: {new_book_id}.')
 
     except sqlite3.Error as e:
         logger.error(f'Ошибка при добавлении книги в таблицу: {e}.', exc_info=True)
@@ -197,36 +217,27 @@ def add_book(
 
 # Получение всех книг:
 # Функция должна возвращать список всех книг, хранящихся в базе данных.
-def get_all_books(db_path: str) -> None | list[tuple[int, str, str, int]]:
+def get_all_books(db_path: str, conn: sqlite3.Connection | None = None) -> None | list[tuple[int, str, str, int]]:
     """
     Возвращает список всех книг из таблицы books.
     :param db_path: str: Путь к базе данных.
+    :param conn: sqlite3.Connection | None: Существующее соединение, если передали с вызовом функции, иначе None.
     :return: list[tuple[int, str, str, int]] | None: Список всех книг из таблицы, или None.
     """
     books: list[tuple[int, str, str, int]] | None = None
     # SQL-запрос для получения списка всех книг
     sql_query: str = "SELECT id, title, author, year FROM books"
     try:
-        with create_connection(db_path) as conn:
-            # Проверка соединения
-            if conn is None:
-                logger.error('Не удалось получить книги: нет подключения к базе данных.')
-                return None
-
-            cursor = execute_query(conn, sql_query)
-            # Проверка курсора
-            if cursor is None:
-                logger.warning('Не удалось выполнить запрос на получение всех книг.')
-                return None
-
-            # Основная логика в случае успешного соединения и выполнения запроса
-            books = cursor.fetchall()
-            num_books = len(books)
-            if num_books == 0:
-                logger.info(f'На данный момент в таблице 0 книг.')
-            else:
-                logger.info(f'Получено {num_books} книг из базы данных.')
-
+        books = execute_query(conn if conn else db_path, sql_query, is_select=True)
+        # Проверка курсора
+        if books is None:
+            logger.warning('Не удалось выполнить запрос на получение всех книг.')
+            return None
+        num_books = len(books)
+        if num_books == 0:
+            logger.info(f'На данный момент в таблице 0 книг.')
+        else:
+            logger.info(f'Получено {num_books} книг из базы данных.')
     except sqlite3.Error as e:
         logger.error(f'Ошибка при получении списка книг: {e}.', exc_info=True)
         return None
