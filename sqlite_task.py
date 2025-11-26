@@ -114,16 +114,15 @@ def initialize_database(db_path: str, conn: sqlite3.Connection | None = None) ->
 def execute_query(
         conn_or_path: sqlite3.Connection | str,
         query: str,
-        params: QueryParams = (),
-        is_select: bool = False) -> list[sqlite3.Row] | int | None:
+        params: QueryParams = ()) -> list[sqlite3.Row] | int | bool | None:
     """
     Выполняет SQL-запрос, имеет возможность передавать существующее соединение
     :param conn_or_path: sqlite3.Connection | str: Объект подключения к базе данных SQLite или путь к базе данных.
     :param query: str: Строка SQL-запроса.
     :param params: QueryParams: Кортеж параметров для безопасной подстановке в запрос.
-    :param is_select: Флаг указывающий является ли запрос SELECT
-    :return: list[sqlite3.Row] | int | None: Список объектов Row, ID добавленной книги или количество затронутых строк
-                                    удалением или обновлением книги, после выполнения запроса, если запрос успешен.
+    :return: list[sqlite3.Row] | int | bool | None: Список объектов Row, ID добавленной книги, True для DDL(и др.)
+                                    или количество затронутых строк удалением или обновлением книги,
+                                    после выполнения запроса, если запрос успешен.
                                     Возвращает None в случае ошибки выполнения запроса или отсутствия соединения.
     """
     _conn = None
@@ -144,11 +143,12 @@ def execute_query(
             cursor = _conn.cursor()
             logger.debug(f'Выполнение запроса: {query} с параметрами: {params}.')
             cursor.execute(query, params)
-            # commit нужен, если запрос не SELECT и мы самостоятельно открыли соединение
-            if is_select:
+            # Если cursor.description не None, это SELECT запрос
+            if cursor.description:
                 result_data = cursor.fetchall()
                 logger.debug('SQL SELECT запрос выполнен, данные получены.')
                 return result_data
+            # commit нужен, если запрос не SELECT и мы самостоятельно открыли соединение
             else:
                 if close_conn:
                     _conn.commit()
@@ -162,7 +162,10 @@ def execute_query(
                 elif type_query.startswith(('UPDATE', 'DELETE')):
                     # Возвращает int количество затронутых строк
                     return cursor.rowcount
-            return cursor
+                # DDL или другие запросы без специфического возвращаемого значения
+                else:
+                    logger.debug(f'SQL DDL или другой запрос выполнен: {query}.')
+                    return True
         except sqlite3.Error as e:
             logger.error(f'Ошибка при выполнении запроса: {query}  с параметрами: {params}: {e}', exc_info=True)
             # Откатываем изменения в случае ошибки, если мы открывали соединение
@@ -199,12 +202,10 @@ def add_book(
     sql_query: str = '''INSERT INTO books (title, author, year) VALUES (?, ?, ?)'''
     try:
         new_book_id = execute_query(conn if conn else db_path, sql_query, (title, author, year))
-        # Проверка курсора
+        # Проверка полученного значения
         if new_book_id is None:
             logger.error(f'Не удалось выполнить запрос на добавление книги "{title}" (автор : {author}).')
             return None
-        # Основная логика в случае успешного соединения и выполнения запроса
-        # получаем ID добавленной записи
         logger.info(
             f'Книга "{title}" (автор : {author}, год издания : {year}) успешно добавлена с ID: {new_book_id}.')
 
@@ -217,18 +218,18 @@ def add_book(
 
 # Получение всех книг:
 # Функция должна возвращать список всех книг, хранящихся в базе данных.
-def get_all_books(db_path: str, conn: sqlite3.Connection | None = None) -> None | list[tuple[int, str, str, int]]:
+def get_all_books(db_path: str, conn: sqlite3.Connection | None = None) -> None | list[sqlite3.Row]:
     """
     Возвращает список всех книг из таблицы books.
     :param db_path: str: Путь к базе данных.
     :param conn: sqlite3.Connection | None: Существующее соединение, если передали с вызовом функции, иначе None.
-    :return: list[tuple[int, str, str, int]] | None: Список всех книг из таблицы, или None.
+    :return: list[sqlite3.Row] | None: Список всех книг из таблицы, или None.
     """
-    books: list[tuple[int, str, str, int]] | None = None
+    books: list[sqlite3.Row] | None = None
     # SQL-запрос для получения списка всех книг
     sql_query: str = "SELECT id, title, author, year FROM books"
     try:
-        books = execute_query(conn if conn else db_path, sql_query, is_select=True)
+        books = execute_query(conn if conn else db_path, sql_query)
         # Проверка курсора
         if books is None:
             logger.warning('Не удалось выполнить запрос на получение всех книг.')
@@ -241,7 +242,6 @@ def get_all_books(db_path: str, conn: sqlite3.Connection | None = None) -> None 
     except sqlite3.Error as e:
         logger.error(f'Ошибка при получении списка книг: {e}.', exc_info=True)
         return None
-
     return books
 
 
@@ -253,7 +253,8 @@ def update_book(
         book_id: int,
         title: str | None = None,
         author: str | None = None,
-        year: int | None = None) -> bool:
+        year: int | None = None,
+        conn: sqlite3.Connection | None = None) -> bool:
     """
     Обновляет информацию о книге по ее ID.
     :param db_path: str: Путь к базе данных.
@@ -261,9 +262,9 @@ def update_book(
     :param title: str | None: Новое название книги (опционально).
     :param author: str | None: Новый автор книги (опционально).
     :param year: int | None: Новый год издания книги (опционально).
+    :param conn: sqlite3.Connection | None: Существующее соединение, если передали с вызовом функции, иначе None.
     :return: bool: True - если книга успешно обновлена, False - если произошла ошибка или книга не найдена.
     """
-
     updates: list[str] = []
     params: list[str | int] = []
     updated_successfully: bool = False
@@ -282,30 +283,23 @@ def update_book(
         logger.warning(f'Попытка обновления книги с ID {book_id} не удалась. Не переданы новые данные.')
         return False
 
-    # SQL-запрос для обновления информации о указанной книге
+    # SQL-запрос для обновления информации об указанной книге
     sql_query: str = f"UPDATE books SET {', '.join(updates)} WHERE id = ?"
     params.append(book_id)
 
     try:
-        with create_connection(db_path) as conn:
-            # Проверка соединения
-            if conn is None:
-                logger.error('Не удалось обновить информацию о книге: нет подключения к базе данных.')
-                return False
+        rows_affected = execute_query(conn if conn else db_path, sql_query, tuple(params))
+        # Проверка полученного значения
+        if rows_affected is None:
+            logger.error(f'Не удалось выполнить запрос на обновление информации о книге с ID {book_id}.')
+            return False
 
-            cursor = execute_query(conn, sql_query, tuple(params))
-            # Проверка курсора
-            if cursor is None:
-                logger.error(f'Не удалось выполнить запрос на обновление информации о книге с ID {book_id}.')
-                return False
-
-            # Основная логика в случае успешного соединения и выполнения запроса
-            # Проверяем, сколько строк было затронуто обновлением
-            if cursor.rowcount > 0:
-                logger.info(f'Информация о книге с ID {book_id} успешно обновлена.')
-                updated_successfully = True
-            else:
-                logger.warning(f'Попытка обновления книги с ID {book_id} не удалась. Книга не найдена.')
+        # Проверяем, сколько строк было затронуто обновлением
+        if rows_affected > 0:
+            logger.info(f'Информация о книге с ID {book_id} успешно обновлена.')
+            updated_successfully = True
+        else:
+            logger.warning(f'Попытка обновления книги с ID {book_id} не удалась. Книга не найдена.')
 
     except sqlite3.Error as e:
         logger.error(f'Ошибка при обновлении информации о книге с ID {book_id}: {e}', exc_info=True)
@@ -315,35 +309,29 @@ def update_book(
 
 
 # 5. Реализуйте функцию для удаления книги по ее идентификатору и добавьте соответствующий тест в основной код.
-def delete_book(db_path: str, book_id: int) -> bool:
+def delete_book(db_path: str, book_id: int, conn: sqlite3.Connection | None = None) -> bool:
     """
     Удаляет книгу из таблицы book по ID.
     :param db_path: str: Путь к базе данных.
     :param book_id: int: Идентификатор книги.
+    :param conn: sqlite3.Connection | None: Существующее соединение, если передали с вызовом функции, иначе None.
     :return: bool: True - если книга успешно удалена, False - если произошла ошибка или книга не найдена.
     """
     deleted_successfully: bool = False
     sql_query: str = "DELETE FROM books WHERE id = ?"
     try:
-        with create_connection(db_path) as conn:
-            # Проверка соединения
-            if conn is None:
-                logger.error('Не удалось удалить книгу: нет подключения к базе данных.')
-                return False
+        rows_affected = execute_query(conn if conn else db_path, sql_query, (book_id,))
+        # Проверка полученного значения
+        if rows_affected is None:
+            logger.error(f'Не удалось выполнить запрос на удаление книги с ID {book_id}.')
+            return False
 
-            cursor = execute_query(conn, sql_query, (book_id,))
-            # Проверка курсора
-            if cursor is None:
-                logger.error(f'Не удалось выполнить запрос на удаление книги с ID {book_id}.')
-                return False
-
-            # Основная логика в случае успешного соединения и выполнения запроса
-            # Проверяем, была ли удалена книга
-            if cursor.rowcount > 0:
-                logger.info(f'Книга с ID {book_id} успешно удалена.')
-                deleted_successfully = True
-            else:
-                logger.warning(f'Попытка удаления книги с ID {book_id} не удалась. Книга не найдена.')
+        # Проверяем, была ли удалена книга
+        if rows_affected > 0:
+            logger.info(f'Книга с ID {book_id} успешно удалена.')
+            deleted_successfully = True
+        else:
+            logger.warning(f'Попытка удаления книги с ID {book_id} не удалась. Книга не найдена.')
 
     except sqlite3.Error as e:
         logger.error(f'Ошибка при удалении книги с ID {book_id}: {e}.')
@@ -570,6 +558,11 @@ def main():
 
                 title_update = input('Введите новое название книги (оставьте пустым для пропуска): ').strip()
                 author_update = input('Введите нового автора (оставьте пустым для пропуска): ').strip()
+
+                if re.search(r'\d', author_update):
+                    print('Автор не может содержать цифры.')
+                    logger.warning('Поле "author" не может содержать цифры. Функция "Добавить книгу" не выполнена.')
+                    continue
 
                 try:
                     year_obj_update = get_year_input('Введите новый год издания книги (оставьте пустым для пропуска): ')
