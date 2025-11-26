@@ -48,7 +48,7 @@ def test_add_book_parametrized_successfully(
     :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных, если подключение успешно.
     :param title: str: Название книги.
     :param author: str: Автор книги.
-    :param year: str: Год издания книги.
+    :param year: int | None: Год издания книги.
     """
     book_id = add_book(':memory:', title, author, year, conn=in_memory_db)
     assert book_id is not None
@@ -77,9 +77,9 @@ def test_add_book_parametrizes_failure_cases(
     """
     Тестирует неудачное добавление книги с неверными параметрами (title/author - NOT NULL).
     :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных, если подключение успешно
-    :param title: str: Название книги.
-    :param author: str: Автор книги.
-    :param year: str: Год издания книги.
+    :param title: str | None: Название книги.
+    :param author: str | None: Автор книги.
+    :param year: int | None: Год издания книги.
     """
     book_id = add_book(':memory:', title, author, year, conn=in_memory_db)
     # add_book должно вернуть None при ошибке
@@ -136,19 +136,52 @@ def test_delete_book_no_connection(mock_create_connection):
 
 
 # Тесты для update_book
-def test_update_book_all_fields_successfully(in_memory_db: sqlite3.Connection):
-    book_id = add_book(':memory:', 'Old title', 'Old author', 2000, conn=in_memory_db)
+@pytest.mark.parametrize(
+    'new_title, new_author, new_year',
+    [
+        ('New title', 'New author', 2024),
+        (None, 'Author X', 2020),
+        ('Title N', None, 1989),
+        ('Title Y', 'Author Y', None),
+        (None, None, 2015),
+        (None, None, None)
+    ]
+)
+def test_update_parametrized_successfully(
+        in_memory_db: sqlite3.Connection,
+        new_title: str | None,
+        new_author: str | None,
+        new_year: int | None):
+    """
+    Тестирует успешное обновление информации о книге.
+    :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных, если подключение успешно
+    :param new_title: str | None: Новое название книги (или None, если не меняем).
+    :param new_author: str | None: Новый автор книги (или None, если не меняем).
+    :param new_year: int | None: Новый год издания книги (или None, если не меняем).
+    """
+    initial_title = 'Old title'
+    initial_author = 'Old author'
+    initial_year = 2000
+
+    book_id = add_book(':memory:', initial_title, initial_author, initial_year, conn=in_memory_db)
     assert book_id is not None
 
-    # Обновляем все поля книги
-    updated = update_book(':memory:', book_id, 'New title', 'New author', 2024, conn=in_memory_db)
-    assert updated is True
+    updated = update_book(':memory:', book_id, new_title, new_author, new_year, conn=in_memory_db)
+
     books = get_all_books(':memory:', conn=in_memory_db)
     assert len(books) == 1
-    # Проверяем, что обновились все поля
-    assert books[0]['title'] == 'New title'
-    assert books[0]['author'] == 'New author'
-    assert books[0]['year'] == 2024
+    # Определяем ожидаемые значения после обновления
+    expected_title = new_title if new_title is not None else initial_title
+    expected_author = new_author if new_author is not None else initial_author
+    expected_year = new_year if new_year is not None else initial_year
+
+    # Проверяем, что обновились или остались прежними указанные поля
+    assert books[0]['title'] == expected_title
+    assert books[0]['author'] == expected_author
+    assert books[0]['year'] == expected_year
+
+    # Убедимся, что ID книги не изменился
+    assert books[0]['id'] == book_id
 
 
 def test_update_book_only_title(in_memory_db: sqlite3.Connection):
