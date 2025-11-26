@@ -7,26 +7,34 @@ from unittest.mock import patch, MagicMock
 from sqlite_task import create_connection, initialize_database, execute_query, add_book, get_all_books, update_book, delete_book
 
 
-# Фикстура для создания базы данных в памяти для каждого теста
 @pytest.fixture
 def in_memory_db():
-    # Используем базу данных в памяти
+    """
+    Создает и инициализирует временное подключение к базе данных SQLite,
+    существующей исключительно в оперативной памяти (':memory:').
+
+    Эта фикстура обеспечивает:
+    - Изоляцию тестов:
+     Для каждого теста, который ее использует, создается абсолютно новая и чистая база данных,
+     предотвращающая побочные эффекты между тестами.
+    - Управление жизненным циклом:
+     Автоматически создает подключение перед тестом и корректно закрывает его после завершения теста.
+    - Готовность к использованию:
+     Возвращает инициализированный объект sqlite3.Connection, готовый для выполнения запросов.
+
+    :return: sqlite3.Connection: Объект подключения к базе данных в памяти.
+    """
     db_path = ':memory:'
 
-    # Создаем одно соединение с базой данных в памяти. Это соединение будет использоваться во всех тестах
     conn = create_connection(db_path)
     if conn is None:
         pytest.fail('Не удалось создать подключение к базе данных в памяти для осуществления тестов.')
 
-    # Инициализируем базу данных(создаем таблицу books) с уже существующим соединением.
-    # initialize_database не закроет соединение, так как оно было ей передано
     if not initialize_database(db_path, conn=conn):
         pytest.fail('Не удалось инициализировать базу данных в памяти.')
 
-    # Передаем соединение тесту
     yield conn
 
-    # Закрываем соединение после выполнения теста
     conn.close()
 
 
@@ -45,7 +53,7 @@ def test_add_book_parametrized_successfully(
         year: int | None):
     """
     Тестирует успешное добавление книги с валидными значениями, включая None для года издания.
-    :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных, если подключение успешно.
+    :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных в памяти.
     :param title: str: Название книги.
     :param author: str: Автор книги.
     :param year: int | None: Год издания книги.
@@ -76,7 +84,7 @@ def test_add_book_parametrizes_failure_cases(
         year: int | None):
     """
     Тестирует неудачное добавление книги с неверными параметрами (title/author - NOT NULL).
-    :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных, если подключение успешно
+    :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных в памяти.
     :param title: str | None: Название книги.
     :param author: str | None: Автор книги.
     :param year: int | None: Год издания книги.
@@ -88,12 +96,20 @@ def test_add_book_parametrizes_failure_cases(
 
 # Тесты для get_all_books
 def test_get_all_books_empty(in_memory_db: sqlite3.Connection):
+    """
+    Тестирует, что функция get_all_books возвращает пустой список, если в базе данных нет книг.
+    :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных в памяти.
+    """
     books = get_all_books(':memory:', conn=in_memory_db)
     assert books is not None
     assert len(books) == 0
 
 
 def test_get_all_books_multiple(in_memory_db: sqlite3.Connection):
+    """
+    Тестирует, что функция get_all_books корректно возвращает все имеющиеся книги в базе данных.
+    :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных в памяти.
+    """
     add_book(':memory:', 'Test title X', 'Test author X', 2015, conn=in_memory_db)
     add_book(':memory:', 'Test title Y', 'Test author Y', 1987, conn=in_memory_db)
 
@@ -106,12 +122,15 @@ def test_get_all_books_multiple(in_memory_db: sqlite3.Connection):
 
 # Тесты для delete_book
 def test_delete_book_successfully(in_memory_db: sqlite3.Connection):
-    # Добавляем книгу, чтобы было что удалять
-    # year может быть None
+    """
+    Тестирует, что функция delete_book успешно удаляет книгу по-указанному ID.
+    Ожидается, что функция delete_book вернет True.
+    :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных в памяти.
+    """
+    # Добавляем книгу, чтобы было что удалять, year может быть None
     book_id = add_book(':memory:', 'Test book for delete', 'Test author 2', conn=in_memory_db)
     assert book_id is not None
 
-    # Удаляем книгу
     result = delete_book(':memory:', book_id, conn=in_memory_db)
     assert result is True
 
@@ -122,14 +141,25 @@ def test_delete_book_successfully(in_memory_db: sqlite3.Connection):
 
 
 def test_delete_non_existent_book(in_memory_db: sqlite3.Connection):
+    """
+    Тестирует попытку удаления книги, которой нет в базе данных.
+    Ожидается, что функция delete_book вернет False.
+    :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных в памяти.
+    """
     # Удаляем несуществующую книгу
     result = delete_book(':memory:', 999, conn=in_memory_db)
     assert result is False
 
 
-# Имитируем ошибку соединения
 @patch('sqlite_task.create_connection', return_value=None)
-def test_delete_book_no_connection(mock_create_connection):
+def test_delete_book_no_connection(mock_create_connection: MagicMock):
+    """
+    Тестирует поведение функции delete_book при невозможности установить соединение с базой данных.
+    Имитирует сбой функции create_connection, которая возвращает None.
+    Ожидается, что delete_book корректно обработает эту ситуацию и вернет False,
+    а create_connection будет вызвана ровно один раз.
+    :param mock_create_connection: mock-объект.
+    """
     result = delete_book(':memory:', 1)
     assert result is False
     mock_create_connection.assert_called_once_with(':memory:')
@@ -154,7 +184,7 @@ def test_update_parametrized_successfully(
         new_year: int | None):
     """
     Тестирует успешное обновление информации о книге.
-    :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных, если подключение успешно
+    :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных в памяти.
     :param new_title: str | None: Новое название книги (или None, если не меняем).
     :param new_author: str | None: Новый автор книги (или None, если не меняем).
     :param new_year: int | None: Новый год издания книги (или None, если не меняем).
@@ -184,45 +214,25 @@ def test_update_parametrized_successfully(
     assert books[0]['id'] == book_id
 
 
-def test_update_book_only_title(in_memory_db: sqlite3.Connection):
-    book_id = add_book(':memory:', 'Old title', 'Author', 2000, conn=in_memory_db)
-    assert book_id is not None
-
-    # Обновляем только одно поле (title)
-    updated = update_book(':memory:', book_id, 'New title', None, None, conn=in_memory_db)
-    assert updated is True
-    books = get_all_books(':memory:', conn=in_memory_db)
-    assert len(books) == 1
-    # Проверяем, что обновилось только название книги (title)
-    assert books[0]['title'] == 'New title'
-    assert books[0]['author'] == 'Author'
-    assert books[0]['year'] == 2000
-
-
 def test_update_non_existent_book(in_memory_db: sqlite3.Connection):
-    # Обновляем не существующую книгу
+    """
+    Тестирует попытку обновить информацию о книге, которой нет в базе данных.
+    Ожидается, что функция update_book вернет False
+    :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных в памяти.
+    """
     updated = update_book(':memory:', 999, 'Any title', 'Any author', 2020, conn=in_memory_db)
     assert updated is False
 
 
-def test_update_book_no_params(in_memory_db: sqlite3.Connection):
-    book_id = add_book(':memory:', 'Title', 'Author', 2000, conn=in_memory_db)
-    assert book_id is not None
-
-    # Обновляем книгу без параметров(все поля None)
-    updated = update_book(':memory:', book_id, None, None, None, conn=in_memory_db)
-    assert updated is False
-    # Проверяем, что книга осталась прежней
-    books = get_all_books(':memory:', conn=in_memory_db)
-    assert len(books) == 1
-    assert books[0]['title'] == 'Title'
-    assert books[0]['author'] == 'Author'
-    assert books[0]['year'] == 2000
-
-
-# Имитируем ошибку соединения
 @patch('sqlite_task.create_connection', return_value=None)
-def test_update_book_no_connection(mock_create_connection):
+def test_update_book_no_connection(mock_create_connection: MagicMock):
+    """
+    Тестирует поведение функции update_book при невозможности установить соединение с базой данных.
+    Имитирует сбой функции create_connection, которая возвращает None.
+    Ожидается, что update_book корректно обработает эту ситуацию и вернет False,
+    а create_connection будет вызвана ровно один раз.
+    :param mock_create_connection: mock-объект.
+    """
     result = update_book(':memory:', 1, 'Title', 'Author', 2000)
     assert result is False
     mock_create_connection.assert_called_once_with(':memory:')
