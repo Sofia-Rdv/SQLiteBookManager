@@ -124,6 +124,40 @@ def execute_query(
                                     или количество затронутых строк удалением или обновлением книги,
                                     после выполнения запроса, если запрос успешен.
                                     Возвращает None в случае ошибки выполнения запроса или отсутствия соединения.
+        >>> conn = create_connection(":memory:")
+    >>> create_table_query = '''
+    ... CREATE TABLE IF NOT EXISTS test_books (
+    ...     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ...     title TEXT NOT NULL,
+    ...     author TEXT NOT NULL,
+    ...     year INTEGER
+    ... );
+    ... '''
+    >>> cursor = execute_query(conn, create_table_query)
+    >>> cursor is not None
+    True
+
+    >>> insert_query = "INSERT INTO test_books (title, author, year) VALUES (?, ?, ?)"
+    >>> cursor = execute_query(conn, insert_query, ('Book_1', 'Author_1', 1789))
+    >>> cursor is not None
+    True
+    >>> conn.commit() # commit после INSERT для сохранения и видимости изменений
+
+    >>> select_query = "SELECT title, author, year FROM test_books WHERE id = ?"
+    >>> cursor = execute_query(conn, select_query, (1, ))
+    >>> cursor is not None
+    True
+    >>> row = [dict(row) for row in cursor]
+    >>> row[0] # sqlite3.Row ведет себя как dict
+    {'title': 'Book_1', 'author': 'Author_1', 'year': 1789}
+
+        >>> # Пример ошибочного запроса
+    >>> error_query = "SELECT * FROM non_exists_table"
+    >>> cursor = execute_query(conn, error_query)
+    >>> cursor is None
+    True
+
+    >>> conn.close()
     """
     _conn = None
     # Флаг, чтобы знать, нужно ли закрыть соединение
@@ -444,10 +478,14 @@ def main():
     Взаимодействие с пользователем через запросы на выбор действия, названия книги, автора, года издания.
     """
     logger.info('Программа "sqlite_task" запущена.')
-
+    conn = None
     try:
+        conn = create_connection(DATABASE_NAME)
+        if conn is None:
+            print('Не удалось установить соединение с БД для этой сессии.')
+
         # 2. Создаем таблицу books и подключение к БД
-        initialize_database(DATABASE_NAME)
+        initialize_database(DATABASE_NAME, conn=conn)
 
         while True:
             print('\nВыберите действие:')
@@ -504,21 +542,26 @@ def main():
                 year = year_obj.value if year_obj else None
 
                 # 'Мастер и Маргарита', 'Михаил Булгаков', 1967
-                book_id = add_book(DATABASE_NAME, title, author, year)
+                book_id = add_book(DATABASE_NAME, title, author, year, conn=conn)
                 if book_id is not None:
                     print('Книга успешно добавлена!')
+                    # Сохраняем изменения, если соединение было открыто в main()
+                    if conn:
+                        conn.commit()
                     logger.info(" Функция 'Добавить книгу' выполнена успешно.")
                 else:
                     print('Не удалось добавить книгу. Проверьте логи для подробной информации.')
+                    # Откатываем в случае ошибки, если соединение было открыто в main()
+                    if conn:
+                        conn.rollback()
                     logger.warning(f'Ошибка при добавлении книги. Функция "Добавить книгу" не выполнена.')
-                    # continue
 
             # Получение списка всех книг
             elif choice == '2':
                 print('Вы выбрали получить список всех книг.')
 
                 # Получаем список книг
-                books = get_all_books(DATABASE_NAME)
+                books = get_all_books(DATABASE_NAME, conn=conn)
 
                 # Проверяем результат выполнения функции
                 if books is None:
@@ -559,7 +602,7 @@ def main():
                 title_update = input('Введите новое название книги (оставьте пустым для пропуска): ').strip()
                 author_update = input('Введите нового автора (оставьте пустым для пропуска): ').strip()
 
-                if re.search(r'\d', author_update):
+                if author_update and re.search(r'\d', author_update):
                     print('Автор не может содержать цифры.')
                     logger.warning('Поле "author" не может содержать цифры. Функция "Добавить книгу" не выполнена.')
                     continue
@@ -583,15 +626,21 @@ def main():
                 author_update = author_update if author_update else None
 
                 updated_successfully = update_book(DATABASE_NAME, book_id_update, title_update, author_update,
-                                                   year_update)
+                                                   year_update, conn=conn)
                 if not updated_successfully:
                     print(f'Произошла ошибка при обновлении информации о книге с ID {book_id_update}.'
                           f' Проверьте логи для подробной информации.')
+                    # Откатываем в случае ошибки, если соединение было открыто в main()
+                    if conn:
+                        conn.rollback()
                     logger.warning('Произошла ошибка при обновлении информации о книге.'
                                    ' Функция "Обновить информацию о книге" не выполнена.')
                     continue
 
                 print(f'Информация о книге с ID {book_id_update} успешно обновлена.')
+                # Сохраняем изменения, если соединение было открыто в main()
+                if conn:
+                    conn.commit()
                 logger.info('Функция "Обновить информацию о книге" выполнена успешно.')
 
             elif choice == '4':
@@ -611,15 +660,21 @@ def main():
                                  f' Функция "Удалить книгу по ID" не выполнена.')
                     continue
 
-                deleted_successfully = delete_book(DATABASE_NAME, book_id_delete)
+                deleted_successfully = delete_book(DATABASE_NAME, book_id_delete, conn=conn)
                 if not deleted_successfully:
                     print(f'Произошла ошибка при удалении книги с ID {book_id_delete}.'
                           f' Проверьте логи для подробной информации.')
+                    # Откатываем в случае ошибки, если соединение было открыто в main()
+                    if conn:
+                        conn.rollback()
                     logger.warning('Произошла ошибка при удалении книги.'
                                    ' Функция "Удалить книгу по ID" не выполнена.')
                     continue
 
                 print(f'Книга с ID {book_id_delete} успешно удалена.')
+                # Сохраняем изменения, если соединение было открыто в main()
+                if conn:
+                    conn.commit()
                 logger.info('Функция "Удалить книгу по ID" выполнена успешно.')
 
             else:
@@ -628,6 +683,9 @@ def main():
 
     except ValueError as v:
         print(f'Ошибка ввода данных: {v}')
+        # Откатываем все незафиксированные изменения в случае глобальной ошибки
+        if conn:
+            conn.rollback()
         logger.error(f'Ошибка ввода данных: {v}')
         logger.info(" Программа 'sqlite_task' завершена с ошибкой.")
         sys.exit(1)
@@ -635,9 +693,17 @@ def main():
     except Exception as e:
         print(f'Произошла критическая ошибка: {e}')
         print("Подробности ошибки записаны в файл 'error.log'")
+        # Откатываем все незафиксированные изменения в случае глобальной ошибки
+        if conn:
+            conn.rollback()
         logger.critical(f'Критическая ошибка в работе программы: {e}', exc_info=True)
         logger.info(" Программа 'sqlite_task' завершена с ошибкой.")
         sys.exit(1)
+    finally:
+        if conn:
+            conn.close()
+            print('Соединение с базой данных закрыто.')
+            logger.info(f'Соединение с базой данных {DATABASE_NAME} закрыто.')
 
 
 if __name__ == '__main__':
