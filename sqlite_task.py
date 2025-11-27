@@ -12,7 +12,7 @@ from my_logger_config import setup_logging
 # Вызов функции настройки логирования (ОДИН РАЗ) при запуске программы
 setup_logging()
 
-# Получения экземпляра логгера
+# Получение экземпляра логгера
 logger = logging.getLogger('my_app')
 
 # 1. Создайте базу данных с именем library.db
@@ -35,6 +35,25 @@ class Year:
         Проверяет указанное пользователем значение на допустимый диапазон и тип.
         :raise ValueError: Год издания должен быть целым числом.
         :raise ValueError: Год издания должен быть в диапазоне от 868 до 2025.
+
+        >>> year = Year(value=1999)
+        >>> year.value
+        1999
+
+        >>> non_min_year = Year(value=800)
+        Traceback (most recent call last):
+        ...
+        ValueError: Год издания должен быть в диапазоне от 868 до 2025. Получено: 800.
+
+        >>> in_excess_max_year = Year(value=2030)
+        Traceback (most recent call last):
+        ...
+        ValueError: Год издания должен быть в диапазоне от 868 до 2025. Получено: 2030.
+
+        >>> type_year_non_int = Year(value='1875')
+        Traceback (most recent call last):
+        ...
+        ValueError: Год издания должен быть целым числом. Получено: str.
         """
         min_year = 868
         max_year = datetime.now().year
@@ -264,7 +283,7 @@ def get_all_books(db_path: str, conn: sqlite3.Connection | None = None) -> None 
     sql_query: str = "SELECT id, title, author, year FROM books"
     try:
         books = execute_query(conn if conn else db_path, sql_query)
-        # Проверка курсора
+        # Проверка полученных данных
         if books is None:
             logger.warning('Не удалось выполнить запрос на получение всех книг.')
             return None
@@ -429,6 +448,7 @@ def get_year_input(prompt: str) -> Year | None:
     return year_obj
 
 
+# Вспомогательная функция для получения валидированного ID книги от пользователя
 def get_id_input(prompt: str) -> int:
     """
     Запрашивает у пользователя ID книги и преобразовывает в тип int.
@@ -450,7 +470,7 @@ def get_id_input(prompt: str) -> int:
     Введите ID книги:
     Введена пустая строка
 
-    >>> # Введено нечисловое значение
+    >>> # Введено нецелочисленное значение
     >>> try:
     ...     get_id_input('Введите ID книги: ') # doctest: +SKIP
     ... except ValueError as e:
