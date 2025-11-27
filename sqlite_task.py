@@ -59,9 +59,11 @@ class Year:
         max_year = datetime.now().year
 
         if not isinstance(self.value, int):
+            logger.error(f'Год издания должен быть целым числом. Получено: {type(self.value).__name__}.')
             raise ValueError(f'Год издания должен быть целым числом. Получено: {type(self.value).__name__}.')
 
         if not min_year <= self.value <= max_year:
+            logger.error(f'Год издания должен быть в диапазоне от {min_year} до {max_year}. Получено: {self.value}.')
             raise ValueError(
                 f'Год издания должен быть в диапазоне от {min_year} до {max_year}. Получено: {self.value}.')
 
@@ -143,7 +145,7 @@ def execute_query(
                                     или количество затронутых строк удалением или обновлением книги,
                                     после выполнения запроса, если запрос успешен.
                                     Возвращает None в случае ошибки выполнения запроса или отсутствия соединения.
-        >>> conn = create_connection(":memory:")
+    >>> conn = create_connection(":memory:")
     >>> create_table_query = '''
     ... CREATE TABLE IF NOT EXISTS test_books (
     ...     id INTEGER PRIMARY KEY AUTOINCREMENT,
