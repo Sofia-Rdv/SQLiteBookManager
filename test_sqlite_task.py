@@ -56,7 +56,7 @@ def test_add_book_parametrized_successfully(
     :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных в памяти.
     :param title: str: Название книги.
     :param author: str: Автор книги.
-    :param year: int | None: Год издания книги.
+    :param year: int | None: Год издания книги (или None, если не указано).
     """
     book_id = add_book(':memory:', title, author, year, conn=in_memory_db)
     assert book_id is not None
@@ -84,13 +84,13 @@ def test_add_book_parametrizes_failure_cases(
         year: int | None):
     """
     Тестирует неудачное добавление книги с неверными параметрами (title/author - NOT NULL).
+    Ожидается, что функция add_book вернет None при ошибке.
     :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных в памяти.
-    :param title: str | None: Название книги.
-    :param author: str | None: Автор книги.
-    :param year: int | None: Год издания книги.
+    :param title: str | None: Название книги (или None, если не указано).
+    :param author: str | None: Автор книги (или None, если не указано).
+    :param year: int | None: Год издания книги (или None, если не указано).
     """
     book_id = add_book(':memory:', title, author, year, conn=in_memory_db)
-    # add_book должно вернуть None при ошибке
     assert book_id is None
 
 
@@ -146,7 +146,6 @@ def test_delete_non_existent_book(in_memory_db: sqlite3.Connection):
     Ожидается, что функция delete_book вернет False.
     :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных в памяти.
     """
-    # Удаляем несуществующую книгу
     result = delete_book(':memory:', 999, conn=in_memory_db)
     assert result is False
 
@@ -183,7 +182,8 @@ def test_update_parametrized_successfully(
         new_author: str | None,
         new_year: int | None):
     """
-    Тестирует успешное обновление информации о книге.
+    Тестирует успешное обновление информации о книге и отсутствие изменений,
+    в случае непереданных новых данных (Все поля None).
     :param in_memory_db: sqlite3.Connection: Объект подключения к базе данных в памяти.
     :param new_title: str | None: Новое название книги (или None, если не меняем).
     :param new_author: str | None: Новый автор книги (или None, если не меняем).
